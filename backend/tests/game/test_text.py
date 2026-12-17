@@ -313,3 +313,17 @@ def test_roll_fallback_skill_words_need_whole_words() -> None:
     assert fallback_roll_decision("I believe him").requires_roll is False
     assert fallback_roll_decision("I lie to the guard").skill == "Persuasion"
     assert fallback_roll_decision("I search the room").skill == "Investigation"
+
+def test_lore_excerpts_keep_short_chunks_whole_and_cut_long_ones_at_boundaries() -> None:
+    from dndllm26.game.prompts import format_lore
+
+    short = "Absalom is the City at the Center of the World."
+    long_text = " ".join(f"Sentence number {n} of a very long entry." for n in range(200))
+    out = format_lore([{"filename": "book.pdf", "chunk_index": 1, "text": short}])
+    assert short in out
+    cut = format_lore([{"filename": "book.pdf", "chunk_index": 2, "text": long_text}])
+    assert cut.endswith(".")
+    assert "…" not in cut
+    assert len(cut) < 1700
+    words = format_lore([{"filename": "b.pdf", "chunk_index": 3, "text": "alpha " * 600}])
+    assert words.endswith("…") and not words.endswith("alph…")

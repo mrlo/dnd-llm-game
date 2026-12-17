@@ -295,13 +295,25 @@ Recent turns:
 """.strip()
 
 
+def _excerpt_text(text: str, limit: int = 1600) -> str:
+    """Shorten lore at a sentence or word boundary so excerpts never end mid-word."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    sentence = max(cut.rfind(mark) for mark in (". ", "! ", "? "))
+    if sentence > limit // 2:
+        return cut[: sentence + 1]
+    return cut.rsplit(" ", 1)[0] + "…"
+
+
 def format_lore(rows: Sequence[dict[str, object]]) -> str:
     excerpts: list[str] = []
     total = 0
     for row in rows:
         excerpt = (
             f"[{row.get('filename')}#{row.get('chunk_index')}] "
-            f"{' '.join(str(row.get('text') or '').split())[:1600]}"
+            f"{_excerpt_text(str(row.get('text') or ''))}"
         )
         if excerpts and total + len(excerpt) > 5600:
             break
