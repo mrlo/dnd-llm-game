@@ -13,12 +13,15 @@ from dndllm26.db.models import (
     Encounter,
     Quest,
     Turn,
+    WorldState,
     now_utc,
 )
 from dndllm26.game.catalog import CLASSES, ability_modifier, normalise_resources
 from dndllm26.game.dice import roll_formula
 
 LEVEL_THRESHOLDS = {1: 0, 2: 1, 3: 2, 4: 4, 5: 6}
+# Class features that come back on a short rest; the rest recharge on a long rest.
+SHORT_REST_ACTIONS = frozenset({"second_wind", "action_surge"})
 
 
 def _require_idle(session: Session, campaign_id: int) -> None:
@@ -37,6 +40,14 @@ def _require_idle(session: Session, campaign_id: int) -> None:
         is not None
     ):
         raise ConflictError("Finish the current turn before changing party progression.")
+
+
+def _restore_short_rest_uses(character: Character, resources: dict) -> None:
+    fresh = normalise_resources(character.character_class, character.level, {})
+    uses = resources.setdefault("class_uses", {})
+    for action_id, maximum in fresh.get("class_uses", {}).items():
+        if action_id in SHORT_REST_ACTIONS:
+            uses[action_id] = maximum
 
 
 def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> list[str]:
@@ -71,6 +82,7 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
             character.conditions_json = "[]"
             events.append(f"{character.name} completes a long rest.")
         else:
+            _restore_short_rest_uses(character, resources)
             available = int(resources.get("hit_dice", character.level))
             spent = min(hit_dice, available) if 0 < character.current_hp < character.max_hp else 0
             if spent:
@@ -87,12 +99,39 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
         character.resources_json = json.dumps(resources)
         session.add(character)
     if not events:
+        session.commit()
         return ["No injured party member could spend a hit die."]
     session.add(Turn(campaign_id=campaign_id, speaker="System", content=" ".join(events)))
     campaign.updated_at = now_utc()
     session.add(campaign)
     session.commit()
     return events
+
+
+def _next_quest(session: Session, campaign_id: int, milestone_points: int) -> Quest | None:
+    """Offer the next milestone quest so the party can keep levelling.
+
+    The campaign starts with a single quest, so without a follow-up the milestone total
+    never passes 1 and levels 3-5 are unreachable.
+    """
+    if milestone_points >= max(LEVEL_THRESHOLDS.values()):
+        return None
+    if session.exec(
+        select(Quest.id).where(Quest.campaign_id == campaign_id).where(Quest.status == "active")
+    ).first():
+        return None
+    finished = len(session.exec(select(Quest.id).where(Quest.campaign_id == campaign_id)).all())
+    world = session.exec(select(WorldState).where(WorldState.campaign_id == campaign_id)).first()
+    objective = (world.active_objective if world else "").strip()
+    if not objective or objective == "Establish the first scene.":
+        objective = "Follow the consequences of what you have done and choose the next step."
+    return Quest(
+        campaign_id=campaign_id,
+        title=f"Chapter {finished + 1}: The story continues",
+        objective=objective,
+        status="active",
+        milestone_reward=1,
+    )
 
 
 def complete_quest(session: Session, campaign_id: int, quest_id: int) -> dict[str, object]:
@@ -130,12 +169,11 @@ def complete_quest(session: Session, campaign_id: int, quest_id: int) -> dict[st
             )
             character.max_hp += gain
             character.current_hp += gain
+            resources["hit_dice"] = int(resources.get("hit_dice", previous_level)) + 1
             if character.level == 4:
                 primary = str(resources.get("primary_ability", "strength"))
                 setattr(character, primary, min(20, int(getattr(character, primary)) + 2))
-        resources = normalise_resources(
-            character.character_class, character.level, json.loads(character.resources_json)
-        )
+        resources = normalise_resources(character.character_class, character.level, resources)
         resources["class_actions"] = CLASSES[character.character_class]["actions"]
         character.resources_json = json.dumps(resources)
         session.add(character)
@@ -144,13 +182,12 @@ def complete_quest(session: Session, campaign_id: int, quest_id: int) -> dict[st
     campaign.updated_at = now_utc()
     session.add(quest)
     session.add(campaign)
-    session.add(
-        Turn(
-            campaign_id=campaign_id,
-            speaker="System",
-            content=f"Quest completed: {quest.title}. Milestone total: {campaign.milestone_points}.",
-        )
-    )
+    follow_up = _next_quest(session, campaign_id, campaign.milestone_points)
+    notes = f"Quest completed: {quest.title}. Milestone total: {campaign.milestone_points}."
+    if follow_up:
+        session.add(follow_up)
+        notes += f" New quest: {follow_up.title}."
+    session.add(Turn(campaign_id=campaign_id, speaker="System", content=notes))
     session.commit()
     return {
         "quest_id": quest.id,
