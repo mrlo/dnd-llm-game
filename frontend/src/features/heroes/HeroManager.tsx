@@ -32,6 +32,8 @@ export function HeroManager({
   onDelete: (id: number) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<HeroPayload>(EMPTY_HERO);
+  // Keep the raw text so commas and spaces survive while typing; the list is derived from it.
+  const [inventoryText, setInventoryText] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -39,6 +41,7 @@ export function HeroManager({
 
   function edit(hero: Hero) {
     setEditingId(hero.id);
+    setInventoryText(parseInventory(hero.inventory_json).join(", "));
     setShowForm(true);
     setConfirmDeleteId(null);
     setDraft({
@@ -58,6 +61,7 @@ export function HeroManager({
 
   function reset() {
     setEditingId(null);
+    setInventoryText("");
     setDraft(EMPTY_HERO);
     setShowForm(false);
   }
@@ -163,13 +167,14 @@ export function HeroManager({
         <label>
           <span>Starting inventory · separate items with commas</span>
           <input
-            value={draft.inventory.join(", ")}
-            onChange={(event) =>
+            value={inventoryText}
+            onChange={(event) => {
+              setInventoryText(event.target.value);
               setDraft({
                 ...draft,
                 inventory: event.target.value.split(",").map((item) => item.trim())
-              })
-            }
+              });
+            }}
           />
         </label>
         {draft.inventory.some(Boolean) && <div className="inventory-chips" aria-label="Inventory preview">

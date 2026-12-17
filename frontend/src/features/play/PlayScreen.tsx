@@ -672,6 +672,8 @@ function EncounterOutcome({ encounter }: { encounter: Encounter }) {
   </section>;
 }
 
+const TIMELINE_PAGE = 12;
+
 function AdventureLog({
   draft,
   streaming,
@@ -688,6 +690,13 @@ function AdventureLog({
   onLoadOlder: () => Promise<void>;
 }) {
   const [expandedId, setExpandedId] = useState<number | "draft" | null>(null);
+  const [shown, setShown] = useState(TIMELINE_PAGE);
+  const hiddenLoaded = Math.max(0, turns.length - shown);
+  async function showOlder() {
+    // Reveal turns that are already loaded before asking the server for more.
+    if (hiddenLoaded === 0) await onLoadOlder();
+    setShown((count) => count + TIMELINE_PAGE);
+  }
   return (
     <section className="rail-panel timeline-panel">
       <div className="rail-title">
@@ -695,13 +704,13 @@ function AdventureLog({
         <span>Timeline</span>
       </div>
       <div className="log">
-        {hasMore && (
+        {(hasMore || hiddenLoaded > 0) && (
           <button type="button" className="load-older" disabled={loading}
-            onClick={() => void onLoadOlder()}>
+            onClick={() => void showOlder()}>
             {loading ? "Loading..." : "Load older turns"}
           </button>
         )}
-        {turns.slice(-12).map((turn) => (
+        {turns.slice(-shown).map((turn) => (
           <button
             type="button"
             className={
@@ -869,11 +878,32 @@ function readStringList(value: string): string[] {
   } catch { return []; }
 }
 
-function formatResources(value: string): string {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function titleCase(key: string): string {
+  const text = key.replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function formatResources(value: string): string {
   try {
     const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "No tracked resources.";
-    const entries = Object.entries(parsed).map(([key, item]) => `${key.replaceAll("_", " ")}: ${String(item)}`);
-    return entries.join(" · ") || "No tracked resources.";
+    if (!isRecord(parsed)) return "No tracked resources.";
+    const parts: string[] = [];
+    for (const [key, item] of Object.entries(parsed)) {
+      if (key === "class_actions") continue;
+      if (key === "spell_slots" && isRecord(item)) {
+        const slots = Object.entries(item).map(([level, count]) => `L${level} ×${String(count)}`);
+        if (slots.length) parts.push(`Spell slots: ${slots.join(", ")}`);
+      } else if (key === "class_uses" && isRecord(item)) {
+        const uses = Object.entries(item).map(([action, count]) => `${action.replaceAll("_", " ")} ×${String(count)}`);
+        if (uses.length) parts.push(`Class uses: ${uses.join(", ")}`);
+      } else if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+        parts.push(`${titleCase(key)}: ${String(item)}`);
+      }
+    }
+    return parts.join(" · ") || "No tracked resources.";
   } catch { return "No tracked resources."; }
 }

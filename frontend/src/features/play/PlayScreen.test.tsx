@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CampaignDetail } from "../../types";
 import { initialPlayState } from "./state";
 import type { PlayState } from "./state";
-import { PlayScreen } from "./PlayScreen";
+import { PlayScreen, formatResources } from "./PlayScreen";
 
 afterEach(cleanup);
 
@@ -251,5 +251,45 @@ describe("PlayScreen recovery and accessibility", () => {
     expect(screen.getByRole("button", { name: "Short Rest" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Long Rest" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Mark complete" })).toBeDisabled();
+  });
+});
+
+
+describe("timeline and resources", () => {
+  test("Load older turns reveals turns that are already loaded", async () => {
+    const turns: CampaignDetail["turns"] = Array.from({ length: 15 }, (_, index) => ({
+      id: index + 1,
+      campaign_id: 1,
+      speaker: "DM",
+      content: `Turn number ${index + 1}`,
+      created_at: "2026-08-21T00:00:00Z"
+    }));
+    renderScreen(null, false, {}, "journal", {
+      ...detail,
+      turns,
+      turn_page: { has_more: false, next_cursor: null, limit: 20 }
+    });
+    expect(screen.queryByText("Turn number 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load older turns" }));
+    expect(screen.getByText("Turn number 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older turns" })).not.toBeInTheDocument();
+  });
+
+  test("formats nested resources instead of printing [object Object]", () => {
+    const text = formatResources(
+      JSON.stringify({
+        hit_dice: 1,
+        primary_ability: "dexterity",
+        class_actions: ["second_wind"],
+        spell_slots: { "1": 2, "2": 1 },
+        class_uses: { second_wind: 1 }
+      })
+    );
+    expect(text).not.toContain("[object");
+    expect(text).toContain("Spell slots: L1 ×2, L2 ×1");
+    expect(text).toContain("Class uses: second wind ×1");
+    expect(text).toContain("Hit dice: 1");
+    expect(text).not.toContain("class_actions");
+    expect(formatResources("{}")).toBe("No tracked resources.");
   });
 });
