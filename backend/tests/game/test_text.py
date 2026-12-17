@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from dndllm26.game.prompts import (
     NARRATION_SYSTEM,
     build_dm_prompt,
@@ -10,6 +12,7 @@ from dndllm26.game.prompts import (
     safe_combat_transition,
     safe_second_person_narration,
 )
+from dndllm26.game.schemas import fallback_roll_decision
 from dndllm26.game.text import (
     MAX_DM_CHARS,
     MAX_DM_WORDS,
@@ -189,3 +192,38 @@ def test_prompt_marks_protagonist_as_player_and_hides_corrupt_npc_memory() -> No
     )
     assert "Known NPCs: Arena Guard" in world_prompt
     assert "Known NPCs: Mira Voss" not in world_prompt
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "I inspect the stable",
+        "I establish a perimeter",
+        "I grab the sidekick's pack and look around",
+        "I believe the merchant",
+        "I reinforce the door",
+        "I am already ready to leave",
+    ],
+)
+def test_roll_fallback_ignores_words_hidden_inside_other_words(action: str) -> None:
+    decision = fallback_roll_decision(action)
+    assert decision.encounter_enemies == []
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "I stab the guard",
+        "I attack the captain",
+        "She is attacking me, so I strike back",
+        "I kick the door open and shoot the bandit",
+    ],
+)
+def test_roll_fallback_still_detects_real_attacks(action: str) -> None:
+    assert fallback_roll_decision(action).encounter_enemies == ["bandit"]
+
+
+def test_roll_fallback_skill_words_need_whole_words() -> None:
+    assert fallback_roll_decision("I believe him").requires_roll is False
+    assert fallback_roll_decision("I lie to the guard").skill == "Persuasion"
+    assert fallback_roll_decision("I search the room").skill == "Investigation"

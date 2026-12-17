@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
@@ -108,27 +109,44 @@ def concise_roll_reason(action: str, skill: str | None) -> str:
     return f"{label}: {clean_action}"[:180]
 
 
+_WORD_SUFFIXES = r"(?:s|es|ed|d|ing)?"
+
+
+def _has_word(text: str, words: tuple[str, ...]) -> bool:
+    """True when text contains one of the words as a whole word, allowing simple inflections.
+
+    Plain substring checks matched "stab" in "stable" and "lie" in "believe", which turned
+    ordinary actions into attacks or skill checks. A multi-word entry matches as a phrase.
+    """
+    alternatives = "|".join(re.escape(word).replace(r"\ ", r"\s+") for word in words)
+    return re.search(rf"\b(?:{alternatives}){_WORD_SUFFIXES}\b", text) is not None
+
+
 def fallback_roll_decision(action: str, known_npcs: tuple[str, ...] = ()) -> RollDecisionOutput:
     lower = action.casefold()
     combat_words = (
         "attack",
         "engage",
+        "engag",
         "strike",
+        "strik",
         "stab",
+        "stabb",
         "slash",
         "shoot",
+        "shot",
         "fire at",
         "grapple",
+        "grappl",
         "tackle",
+        "tackl",
         "punch",
         "kick",
         "accept duel",
         "accept the duel",
     )
-    preparatory = ("look for an opening", "wait for an opening", "prepare", "ready")
-    if any(word in lower for word in combat_words) and not any(
-        phrase in lower for phrase in preparatory
-    ):
+    preparatory = ("look for an opening", "wait for an opening", "prepare", "prepar", "ready")
+    if _has_word(lower, combat_words) and not _has_word(lower, preparatory):
         target_names: list[str] = []
         for raw_npc in known_npcs:
             name = raw_npc.split(",", 1)[0].split(":", 1)[0].split("(", 1)[0].strip()
@@ -155,7 +173,7 @@ def fallback_roll_decision(action: str, known_npcs: tuple[str, ...] = ()) -> Rol
         (("climb", "force", "break", "lift"), "Strength", "Athletics", 13),
     ]
     for words, ability, skill, dc in checks:
-        if any(word in lower for word in words):
+        if _has_word(lower, words):
             enemies = ["bandit"] if skill == "Attack" else []
             target_names: list[str] = []
             if enemies:
