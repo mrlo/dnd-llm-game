@@ -4,7 +4,7 @@ import pytest
 from sqlmodel import Session
 
 from dndllm26.core.errors import ConflictError
-from dndllm26.db.models import Combatant, DiceRoll, Encounter, Hero
+from dndllm26.db.models import Character, Combatant, DiceRoll, Encounter, Hero
 from dndllm26.game.campaigns import create_campaign
 from dndllm26.game.catalog import ABILITIES, build_hero_sheet
 from dndllm26.game.combat import (
@@ -181,6 +181,75 @@ def test_defeating_the_last_enemy_ends_the_encounter(engine) -> None:
         assert detail is not None
         assert detail["status"] == "victory"
         assert detail["legal_actions"] == []
+
+
+def _campaign_with_companion(session: Session):
+    sheet = build_hero_sheet("Dwarf", "Fighter")
+    heroes = [
+        Hero(
+            name=name,
+            ancestry="Dwarf",
+            character_class="Fighter",
+            backstory="A steadfast guardian.",
+            **{ability: sheet[ability] for ability in ABILITIES},
+            max_hp=sheet["max_hp"],
+            armor_class=sheet["armor_class"],
+            speed=sheet["speed"],
+        )
+        for name in ("Borin", "Dagna")
+    ]
+    session.add_all(heroes)
+    session.flush()
+    campaign = create_campaign(
+        session,
+        title="Companion test",
+        setting="A ruined road",
+        tone="heroic",
+        protagonist_id=heroes[0].id or 0,
+        companion_ids=[heroes[1].id or 0],
+        lore_document_ids=[],
+    )
+    encounter = start_encounter(session, campaign.id or 0, ["bandit"])
+    members = _combatants(session, encounter.id)
+    enemy = next(item for item in members if item.side == "enemy")
+    companion = next(
+        item
+        for item in members
+        if item.side == "party"
+        and (character := session.get(Character, item.character_id))
+        and character.role != "protagonist"
+    )
+    protagonist = next(item for item in members if item.side == "party" and item is not companion)
+    enemy.current_hp, enemy.defeated = 1, False
+    companion.attack_bonus = 100
+    session.add_all([enemy, companion, protagonist])
+    return encounter, protagonist, companion, enemy
+
+
+def test_companion_defeating_the_last_enemy_after_the_hero_ends_the_encounter(engine) -> None:
+    with Session(engine) as session:
+        encounter, protagonist, companion, enemy = _campaign_with_companion(session)
+        # Order after the hero: enemy, then the companion acts last.
+        protagonist.initiative, enemy.initiative, companion.initiative = 10, 9, 8
+        session.add_all([protagonist, enemy, companion])
+        session.flush()
+        events: list[str] = []
+        combat_module._run_automatic_turns(session, encounter, events)
+        assert enemy.defeated is True
+        assert "The party wins the encounter." in events
+        assert encounter.status == "victory"
+
+
+def test_companion_defeating_the_last_enemy_in_opening_turns_ends_the_encounter(engine) -> None:
+    with Session(engine) as session:
+        encounter, protagonist, companion, enemy = _campaign_with_companion(session)
+        companion.initiative, protagonist.initiative, enemy.initiative = 20, 10, 5
+        session.add_all([protagonist, enemy, companion])
+        session.flush()
+        events = combat_module.run_opening_turns(session, encounter)
+        assert enemy.defeated is True
+        assert "The party wins the encounter." in events
+        assert encounter.status == "victory"
 
 
 def test_non_hostile_model_enemy_proposal_does_not_start_combat() -> None:

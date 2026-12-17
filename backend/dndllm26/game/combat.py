@@ -453,6 +453,17 @@ def start_encounter(
     return encounter
 
 
+def _declare_victory_if_no_enemies(
+    session: Session, encounter: Encounter, combatants: Sequence[Combatant], events: list[str]
+) -> bool:
+    if any(item.side == "enemy" and not item.defeated for item in combatants):
+        return False
+    encounter.status = "victory"
+    events.append("The party wins the encounter.")
+    _clear_encounter_conditions(session, encounter)
+    return True
+
+
 def run_opening_turns(session: Session, encounter: Encounter) -> list[str]:
     """Resolve automated combatants that beat the protagonist's initiative."""
     combatants = list(
@@ -495,6 +506,8 @@ def run_opening_turns(session: Session, encounter: Encounter) -> list[str]:
         if attack.total >= _effective_defense(target):
             damage = roll_formula(actor.damage_formula).total
             target.current_hp = max(0, target.current_hp - damage)
+            if target.side == "enemy":
+                target.defeated = target.current_hp == 0
             events.append(f"{actor.name} hits {target.name} for {damage} damage.")
             session.add(target)
             if target.character_id:
@@ -505,6 +518,7 @@ def run_opening_turns(session: Session, encounter: Encounter) -> list[str]:
         else:
             events.append(f"{actor.name} misses {target.name}.")
         session.add(actor)
+    _declare_victory_if_no_enemies(session, encounter, combatants, events)
     encounter.turn_index = protagonist_index
     encounter.updated_at = now_utc()
     session.add(encounter)
@@ -854,12 +868,9 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
     if not protagonist:
         _recover_party(session, encounter, events, "The party was overwhelmed.")
         return
-    if not any(item.side == "enemy" and not item.defeated for item in combatants):
-        # Check before the turn loop: it skips defeated actors, so when the last enemy
-        # falls to the protagonist nobody is left to reach the in-loop check.
-        encounter.status = "victory"
-        events.append("The party wins the encounter.")
-        _clear_encounter_conditions(session, encounter)
+    # Check before the turn loop: it skips defeated actors, so when the last enemy
+    # falls to the protagonist nobody is left to reach the in-loop check.
+    if _declare_victory_if_no_enemies(session, encounter, combatants, events):
         return
     protagonist_index = combatants.index(protagonist)
     turn_order = combatants[protagonist_index + 1 :] + combatants[:protagonist_index]
@@ -871,12 +882,9 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
             events.append(f"{actor.name} is sleeping and loses the turn.")
             session.add(actor)
             continue
-        enemies = [item for item in combatants if item.side == "enemy" and not item.defeated]
-        if not enemies:
-            encounter.status = "victory"
-            events.append("The party wins the encounter.")
-            _clear_encounter_conditions(session, encounter)
+        if _declare_victory_if_no_enemies(session, encounter, combatants, events):
             return
+        enemies = [item for item in combatants if item.side == "enemy" and not item.defeated]
         party = [item for item in combatants if item.side == "party" and not item.defeated]
         if actor.side == "party":
             target = min(enemies, key=lambda item: item.current_hp, default=None)
@@ -910,6 +918,9 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
                     session.add(character)
         _remove_condition(actor, "restrained")
         session.add(actor)
+    # A companion acting last can defeat the final enemy with nobody left to notice.
+    if _declare_victory_if_no_enemies(session, encounter, combatants, events):
+        return
     protagonist.conditions_json = json.dumps(
         [
             condition
