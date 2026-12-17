@@ -67,3 +67,24 @@ def test_extraction_kills_stalled_worker(tmp_path: Path, monkeypatch) -> None:
         assert children[0].returncode is not None
 
     asyncio.run(run())
+
+
+def test_chunks_end_at_sentence_boundaries_and_cover_the_text() -> None:
+    from dndllm26.rag.pdf import chunk_text
+
+    sentences = [f"Sentence {n} has exactly six words." for n in range(60)]
+    text = " ".join(sentences)
+    chunks = chunk_text(text, words_per_chunk=50, overlap_words=7, max_chunks=100)
+    assert len(chunks) > 3
+    assert all(chunk.endswith(".") for chunk in chunks)
+    assert all(len(chunk.split()) <= 50 for chunk in chunks)
+    covered = {int(word) for chunk in chunks for word in chunk.split() if word.isdigit()}
+    assert covered == set(range(60))
+
+
+def test_chunking_without_sentence_ends_still_advances() -> None:
+    from dndllm26.rag.pdf import chunk_text
+
+    chunks = chunk_text("word " * 500, words_per_chunk=100, overlap_words=10, max_chunks=100)
+    assert 5 <= len(chunks) < 20
+    assert all(len(chunk.split()) <= 100 for chunk in chunks)

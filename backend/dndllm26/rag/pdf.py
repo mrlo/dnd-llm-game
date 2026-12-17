@@ -74,13 +74,23 @@ def chunk_text(
     start = 0
     while start < len(words) and len(chunks) < max_chunks:
         end = min(start + words_per_chunk, len(words))
+        if end < len(words):
+            end = _sentence_end(words, start + (words_per_chunk * 3) // 4, end)
         chunk = " ".join(words[start:end]).strip()
         if chunk:
             chunks.append(chunk)
         if end >= len(words):
             break
-        start = end - overlap_words
+        start = max(end - overlap_words, start + 1)
     return chunks
+
+
+def _sentence_end(words: list[str], earliest: int, end: int) -> int:
+    """Move a chunk end back to a sentence boundary found in its last quarter, if any."""
+    for index in range(end - 1, earliest - 1, -1):
+        if words[index].rstrip("\"'”’)]").endswith((".", "!", "?")):
+            return index + 1
+    return end
 
 
 async def extract_pdf_isolated(
