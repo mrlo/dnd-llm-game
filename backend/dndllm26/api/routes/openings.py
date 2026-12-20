@@ -10,9 +10,10 @@ from sqlmodel import Session
 
 from dndllm26.api.deps import get_resources
 from dndllm26.api.schemas import validate_idempotency_key
-from dndllm26.api.sse import SseEmitter, stream_headers
+from dndllm26.api.sse import GuardedStreamingResponse, SseEmitter, stream_headers
 from dndllm26.core.errors import AppError, ModelResponseError
 from dndllm26.core.resources import AppResources
+from dndllm26.db.models import CampaignOpening
 from dndllm26.game.openings import complete_opening, fail_opening, prepare_opening
 from dndllm26.game.narration import bounded_narration, ensure_second_person
 from dndllm26.game.text import trim_dm_text
@@ -41,6 +42,18 @@ def _error(exc: BaseException) -> tuple[str, str, str | None, bool]:
         None,
         True,
     )
+
+
+def _release_if_processing(resources: AppResources, opening_id: int) -> None:
+    with Session(resources.engine) as session:
+        opening = session.get(CampaignOpening, opening_id)
+        if opening and opening.status == "processing":
+            fail_opening(
+                session,
+                opening_id=opening_id,
+                code="interrupted",
+                message="Opening generation was interrupted and can be retried safely.",
+            )
 
 
 @router.post("/stream")
@@ -160,8 +173,9 @@ async def stream_opening(
             )
             yield emitter.emit("done", {"status": "failed", "authoritative_refresh": True})
 
-    return StreamingResponse(
+    return GuardedStreamingResponse(
         events(),
         media_type="text/event-stream",
         headers=stream_headers(request.state.request_id),
+        on_close=lambda: _release_if_processing(resources, preparation.opening_id),
     )

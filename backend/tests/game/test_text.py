@@ -280,6 +280,7 @@ def test_death_save_resolution_prompt_forbids_dramatising_death() -> None:
     _, without = build_roll_resolution_prompt(context, pending, roll, [], ("You hit Bandit.",))
     assert "not a death" not in without
 
+
 @pytest.mark.parametrize(
     "action",
     [
@@ -313,6 +314,7 @@ def test_roll_fallback_skill_words_need_whole_words() -> None:
     assert fallback_roll_decision("I believe him").requires_roll is False
     assert fallback_roll_decision("I lie to the guard").skill == "Persuasion"
     assert fallback_roll_decision("I search the room").skill == "Investigation"
+
 
 def test_lore_excerpts_keep_short_chunks_whole_and_cut_long_ones_at_boundaries() -> None:
     from dndllm26.game.prompts import format_lore

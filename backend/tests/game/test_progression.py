@@ -82,7 +82,9 @@ def test_completing_a_quest_offers_the_next_one_until_max_level(engine) -> None:
         levels: list[int] = []
         for _ in range(6):
             quest = session.exec(
-                select(Quest).where(Quest.campaign_id == campaign.id).where(Quest.status == "active")
+                select(Quest)
+                .where(Quest.campaign_id == campaign.id)
+                .where(Quest.status == "active")
             ).first()
             assert quest is not None and quest.id is not None
             levels.append(int(complete_quest(session, campaign.id or 0, quest.id)["level"]))
@@ -95,7 +97,9 @@ def test_completing_a_quest_offers_the_next_one_until_max_level(engine) -> None:
         # At the top level there is nothing left to offer.
         assert (
             session.exec(
-                select(Quest).where(Quest.campaign_id == campaign.id).where(Quest.status == "active")
+                select(Quest)
+                .where(Quest.campaign_id == campaign.id)
+                .where(Quest.status == "active")
             ).first()
             is None
         )

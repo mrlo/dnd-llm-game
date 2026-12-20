@@ -4,7 +4,7 @@ import pytest
 from sqlmodel import Session
 
 from dndllm26.core.errors import ConflictError
-from dndllm26.db.models import Character, Combatant, DiceRoll, Encounter, Hero
+from dndllm26.db.models import Character, Combatant, DiceRoll, Hero
 from dndllm26.game.campaigns import create_campaign
 from dndllm26.game.catalog import ABILITIES, build_hero_sheet
 from dndllm26.game.combat import (

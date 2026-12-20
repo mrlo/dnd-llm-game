@@ -11,10 +11,10 @@ from sqlmodel import Session
 
 from dndllm26.api.deps import get_resources
 from dndllm26.api.schemas import PlayerAction, validate_idempotency_key
-from dndllm26.api.sse import SseEmitter, stream_headers
+from dndllm26.api.sse import GuardedStreamingResponse, SseEmitter, stream_headers
 from dndllm26.core.errors import AppError, ModelResponseError
 from dndllm26.core.resources import AppResources
-from dndllm26.db.models import DiceRoll
+from dndllm26.db.models import ActionRequest, DiceRoll
 from dndllm26.game.combat import (
     apply_combat_roll,
     assess_combat,
@@ -23,7 +23,7 @@ from dndllm26.game.combat import (
     normalise_npc_identity,
     start_encounter,
 )
-from dndllm26.game.campaigns import add_event
+from dndllm26.game.campaigns import add_event, build_campaign_context
 from dndllm26.game.play import (
     create_pending_roll,
     mark_request_failed,
@@ -89,6 +89,21 @@ def _mark_failure(
             interrupted=interrupted,
         )
     return code, message, detail, retryable or interrupted
+
+
+def _release_if_processing(resources: AppResources, request_id: int) -> None:
+    """Make an abandoned operation retryable; finished ones are left alone."""
+    with Session(resources.engine) as session:
+        operation = session.get(ActionRequest, request_id)
+        if operation and operation.status == "processing":
+            mark_request_failed(
+                session,
+                request_id=request_id,
+                code="interrupted",
+                message="The connection closed before the turn finished. Retry is safe.",
+                retryable=True,
+                interrupted=True,
+            )
 
 
 @router.post("/actions/stream")
@@ -361,10 +376,11 @@ async def stream_action(
             )
             yield emitter.emit("done", {"status": "failed", "authoritative_refresh": True})
 
-    return StreamingResponse(
+    return GuardedStreamingResponse(
         events(),
         media_type="text/event-stream",
         headers=stream_headers(correlation_id),
+        on_close=lambda: _release_if_processing(resources, preparation.request_id),
     )
 
 
@@ -413,16 +429,23 @@ async def resolve_roll_stream(
                 updated_encounter = (
                     encounter_detail(session, campaign_id) if combat_events else None
                 )
+                # The roll may have changed HP, conditions or location (defeat recovery), so
+                # narrate and save from the state after it, not the pre-roll snapshot.
+                context = (
+                    build_campaign_context(session, campaign_id, turn_limit=14)
+                    if combat_events
+                    else preparation.context
+                )
             lore = []
-            if preparation.context.lore_documents:
+            if context.lore_documents:
                 try:
                     lore = await resources.rag.search(
                         build_lore_query(
-                            preparation.context,
+                            context,
                             preparation.pending_roll.action_text,
                         ),
                         limit=4,
-                        documents=preparation.context.lore_documents,
+                        documents=context.lore_documents,
                     )
                 except AppError:
                     logger.warning(
@@ -436,7 +459,7 @@ async def resolve_roll_stream(
             hero_name = next(
                 (
                     character.name
-                    for character in preparation.context.characters
+                    for character in context.characters
                     if character.role == "protagonist"
                 ),
                 "The hero",
@@ -445,7 +468,7 @@ async def resolve_roll_stream(
                 safe_second_person_narration(event, hero_name) for event in combat_events
             )
             system, prompt = build_roll_resolution_prompt(
-                preparation.context,
+                context,
                 preparation.pending_roll,
                 preparation.dice_roll,
                 lore,
@@ -467,7 +490,7 @@ async def resolve_roll_stream(
             identity_changed = corrected != dm_text
             dm_text = corrected
             if combat_events and not combat_narration_is_grounded(
-                preparation.context,
+                context,
                 dm_text,
                 narrative_combat_events,
             ):
@@ -484,11 +507,11 @@ async def resolve_roll_stream(
             world_update = await analyse_world_update(
                 resources.models,
                 dm_text,
-                preparation.context.world,
+                context.world,
                 action=preparation.pending_roll.action_text,
                 authoritative_events=narrative_combat_events,
                 protagonist=hero_name,
-                party_names=tuple(character.name for character in preparation.context.characters),
+                party_names=tuple(character.name for character in context.characters),
             )
             with Session(resources.engine) as session:
                 persist_narrative(
@@ -549,8 +572,9 @@ async def resolve_roll_stream(
             )
             yield emitter.emit("done", {"status": "failed", "authoritative_refresh": True})
 
-    return StreamingResponse(
+    return GuardedStreamingResponse(
         events(),
         media_type="text/event-stream",
         headers=stream_headers(correlation_id),
+        on_close=lambda: _release_if_processing(resources, preparation.request_id),
     )

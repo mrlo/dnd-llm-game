@@ -411,6 +411,16 @@ def persist_narrative(
     session.add(request)
 
     if request.operation == "roll_resolution" and request.pending_roll_id:
+        # Clear any failed siblings, including ones left behind by earlier versions.
+        for stale in session.exec(
+            select(ActionRequest)
+            .where(ActionRequest.campaign_id == request.campaign_id)
+            .where(ActionRequest.operation == "roll_resolution")
+            .where(ActionRequest.pending_roll_id == request.pending_roll_id)
+            .where(ActionRequest.status.in_(["failed", "interrupted"]))
+        ).all():
+            stale.retryable = False
+            session.add(stale)
         pending = session.get(PendingRoll, request.pending_roll_id)
         if pending and pending.action_request_id:
             original = session.get(ActionRequest, pending.action_request_id)
@@ -460,6 +470,20 @@ def prepare_roll_resolution(
         raise NotFoundError("Pending roll not found.")
 
     existing = _request_by_key(session, campaign_id, idempotency_key, "roll_resolution")
+    if existing is None:
+        # A retry that arrives with a fresh key takes over the failed attempt. A second row
+        # would leave the old one "retryable" forever, blocking every later action.
+        existing = session.exec(
+            select(ActionRequest)
+            .where(ActionRequest.campaign_id == campaign_id)
+            .where(ActionRequest.operation == "roll_resolution")
+            .where(ActionRequest.pending_roll_id == pending_roll_id)
+            .where(ActionRequest.status.in_(["failed", "interrupted"]))
+            .where(ActionRequest.retryable.is_(True))
+            .order_by(ActionRequest.created_at.desc(), ActionRequest.id.desc())
+        ).first()
+        if existing:
+            existing.idempotency_key = idempotency_key
     if existing:
         if existing.pending_roll_id != pending_roll_id:
             raise ConflictError("This idempotency key was already used for a different roll.")

@@ -57,23 +57,27 @@ def update_hero(
     hero = session.get(Hero, hero_id)
     if not hero:
         raise NotFoundError("Hero not found.")
-    updates = payload.model_dump()
-    rebuild = (
-        "ancestry" in updates
-        or "character_class" in updates
-        or any(ability in updates for ability in ABILITIES)
+    # Only what the client sent: defaults must not overwrite stored values, and an omitted
+    # or null ability score means "leave it alone".
+    updates = payload.model_dump(exclude_unset=True, exclude_none=True)
+    rules_changed = any(
+        key in updates and updates[key] != getattr(hero, key)
+        for key in ("ancestry", "character_class")
+    )
+    ability_changed = any(
+        ability in updates and updates[ability] != getattr(hero, ability) for ability in ABILITIES
     )
     for key, value in updates.items():
         if key == "inventory":
             hero.inventory_json = json.dumps(value, ensure_ascii=False)
+        elif rules_changed and not ability_changed and key in ABILITIES:
+            continue  # unchanged old scores are replaced by the new class or ancestry below
         else:
             setattr(hero, key, value)
-    if rebuild:
-        rules_changed = "ancestry" in updates or "character_class" in updates
-        ability_changed = any(ability in updates for ability in ABILITIES)
+    if rules_changed or ability_changed:
         scores = (
             {ability: int(getattr(hero, ability)) for ability in ABILITIES}
-            if ability_changed or not rules_changed
+            if ability_changed
             else None
         )
         sheet = build_hero_sheet(
