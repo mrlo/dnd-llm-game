@@ -20,6 +20,7 @@ from dndllm26.game.combat import (
     assess_combat,
     active_encounter,
     encounter_detail,
+    limit_to_budget,
     normalise_npc_identity,
     start_encounter,
 )
@@ -44,6 +45,7 @@ from dndllm26.game.prompts import (
 )
 from dndllm26.game.rules import decide_roll
 from dndllm26.game.text import trim_dm_text
+from dndllm26.game.types import CampaignContext
 from dndllm26.game.world import analyse_world_update
 
 logger = logging.getLogger(__name__)
@@ -104,6 +106,45 @@ def _release_if_processing(resources: AppResources, request_id: int) -> None:
                 retryable=True,
                 interrupted=True,
             )
+
+
+async def _combat_narration(
+    resources: AppResources,
+    context: CampaignContext,
+    system: str,
+    prompt: str,
+    events: tuple[str, ...],
+    hero_name: str,
+) -> str:
+    """Narrate a resolved combat roll, never leaving the player stuck on bad prose.
+
+    The engine has already applied the outcome, so after one retry the authoritative
+    events themselves are used as the narration.
+    """
+    reminder = (
+        "\n\nInclude each of these sentences exactly as written, and add no other violence: "
+        + " ".join(events)
+    )
+    for attempt_prompt in (prompt, prompt + reminder):
+        try:
+            parts = [
+                fragment
+                async for fragment in bounded_narration(
+                    resources.models,
+                    system,
+                    attempt_prompt,
+                    narration_style=resources.narration_style,
+                )
+            ]
+            text = trim_dm_text("".join(parts))
+            if text:
+                text = await ensure_second_person(resources.models, text, hero_name)
+        except AppError:
+            logger.warning("Combat narration failed; using the combat log", exc_info=True)
+            break
+        if combat_narration_is_grounded(context, text, events):
+            return text
+    return " ".join(events)
 
 
 @router.post("/actions/stream")
@@ -170,6 +211,8 @@ async def stream_action(
                 known_npcs=preparation.context.world.npcs,
                 context_text=combat_context,
             )
+            with Session(resources.engine) as session:
+                combat = limit_to_budget(session, campaign_id, combat)
             hero_name = next(
                 (
                     character.name
@@ -274,6 +317,8 @@ async def stream_action(
                     known_npcs=preparation.context.world.npcs,
                     context_text=combat_context,
                 )
+                with Session(resources.engine) as session:
+                    combat = limit_to_budget(session, campaign_id, combat)
                 corrected = await validate_transition(dm_text) if combat.starts else dm_text
                 corrected = await ensure_second_person(resources.models, corrected, hero_name)
                 if corrected != dm_text:
@@ -476,31 +521,26 @@ async def resolve_roll_stream(
                 resources.narration_style,
             )
             yield emitter.emit("phase", {"status": "dm_streaming"})
-            parts: list[str] = []
-            async for fragment in bounded_narration(
-                resources.models, system, prompt, narration_style=resources.narration_style
-            ):
-                parts.append(fragment)
-                if not combat_events:
-                    yield emitter.emit("narration_delta", {"content": fragment})
-            dm_text = trim_dm_text("".join(parts))
-            if not dm_text:
-                raise ModelResponseError("The narrator returned no playable text.")
-            corrected = await ensure_second_person(resources.models, dm_text, hero_name)
-            identity_changed = corrected != dm_text
-            dm_text = corrected
-            if combat_events and not combat_narration_is_grounded(
-                context,
-                dm_text,
-                narrative_combat_events,
-            ):
-                raise ModelResponseError(
-                    "The narrator did not preserve the authoritative combat outcome.",
-                    detail="The saved dice result and combat effects are unchanged; retry narration safely.",
+            identity_changed = False
+            if combat_events:
+                dm_text = await _combat_narration(
+                    resources, context, system, prompt, narrative_combat_events, hero_name
                 )
-            elif combat_events:
                 yield emitter.emit("narration", {"content": dm_text})
-            elif identity_changed:
+            else:
+                parts: list[str] = []
+                async for fragment in bounded_narration(
+                    resources.models, system, prompt, narration_style=resources.narration_style
+                ):
+                    parts.append(fragment)
+                    yield emitter.emit("narration_delta", {"content": fragment})
+                dm_text = trim_dm_text("".join(parts))
+                if not dm_text:
+                    raise ModelResponseError("The narrator returned no playable text.")
+                corrected = await ensure_second_person(resources.models, dm_text, hero_name)
+                identity_changed = corrected != dm_text
+                dm_text = corrected
+            if identity_changed:
                 yield emitter.emit("narration_replace", {"content": dm_text})
 
             yield emitter.emit("phase", {"status": "utility_analyzing"})

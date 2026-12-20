@@ -381,7 +381,7 @@ def build_dm_prompt(
     word_range = "35-70" if combat_transition else narration_guidance(narration_style)
     participant_text = ", ".join(combatants) or "the established participants"
     combat_guidance = (
-        f"Combat begins with this action. The only combatants are {participant_text}. Establish "
+        f"Combat begins with this action. The only combatants are {participant_text}; anyone else present holds back and does not join the fight. Establish "
         "their intent, positions, and immediate danger, then stop before the first attack resolves. "
         "Allowed: a weapon is raised, distance closes, an attack is about to begin, initiative starts. "
         "Forbidden: an attack lands or misses, a block, parry, dodge, impact, damage, injury, forced "

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import SystemRandom
 from typing import Sequence
 
@@ -88,6 +88,20 @@ _TARGET_ROLE_RE = re.compile(
     r"goblin|wolf|skeleton|cultist|ogre)(s)?\b",
     re.IGNORECASE,
 )
+
+
+# Spell attacks use the caster's ability, not the strength or dexterity used for weapons.
+_SPELL_ATTACKS = frozenset(
+    {
+        "sacred_flame",
+        "guiding_bolt",
+        "fire_bolt",
+        "scorching_ray",
+        "vicious_mockery",
+        "dissonant_whispers",
+    }
+)
+_CASTING_ABILITY = {"Cleric": "wisdom", "Wizard": "intelligence", "Bard": "charisma"}
 
 
 def normalise_npc_identity(value: str) -> str:
@@ -352,6 +366,44 @@ def active_encounter(session: Session, campaign_id: int) -> Encounter | None:
     ).first()
 
 
+def _fit_to_budget(
+    session: Session,
+    campaign_id: int,
+    enemy_keys: Sequence[str],
+    display_names: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Trim enemies to the party's threat budget, keeping each survivor's name."""
+    keys = balanced_enemy_keys(session, campaign_id, enemy_keys)
+    names: list[str] = []
+    unused = list(enumerate(enemy_keys))
+    for key in keys:
+        match = next(
+            ((position, index) for position, (index, value) in enumerate(unused) if value == key),
+            None,
+        )
+        if match is None:
+            names.append("")
+            continue
+        position, original_index = match
+        unused.pop(position)
+        names.append(
+            display_names[original_index].strip() if original_index < len(display_names) else ""
+        )
+    if len(keys) == 1 and len(enemy_keys) > 1:
+        names = [names[0].removesuffix(" 1")]
+    return keys, names
+
+
+def limit_to_budget(
+    session: Session, campaign_id: int, combat: CombatAssessment
+) -> CombatAssessment:
+    """Settle who actually fights before the narrator describes them."""
+    if not combat.starts:
+        return combat
+    keys, names = _fit_to_budget(session, campaign_id, combat.enemy_keys, combat.display_names)
+    return replace(combat, enemy_keys=tuple(keys), display_names=tuple(n for n in names if n))
+
+
 def start_encounter(
     session: Session,
     campaign_id: int,
@@ -363,22 +415,7 @@ def start_encounter(
     active = active_encounter(session, campaign_id)
     if active:
         raise ConflictError("An encounter is already active.")
-    keys = balanced_enemy_keys(session, campaign_id, enemy_keys)
-    selected_names: list[str] = []
-    unused = list(enumerate(enemy_keys))
-    for key in keys:
-        match = next(
-            ((position, index) for position, (index, value) in enumerate(unused) if value == key),
-            None,
-        )
-        if match is None:
-            selected_names.append("")
-            continue
-        position, original_index = match
-        unused.pop(position)
-        selected_names.append(
-            display_names[original_index].strip() if original_index < len(display_names) else ""
-        )
+    keys, selected_names = _fit_to_budget(session, campaign_id, enemy_keys, display_names)
     named = [name for name in selected_names if name]
     encounter_name = (
         f"Conflict with {named[0]}"
@@ -620,7 +657,7 @@ def prepare_combat_action(
             or target.defeated
         ):
             raise ValidationError("Choose a valid enemy target.")
-        if actor.lane == "front" and target.lane == "back":
+        if target.lane == "back":
             enemy_front = any(
                 item["side"] == "enemy" and item["lane"] == "front" and not item["defeated"]
                 for item in detail["combatants"]
@@ -666,7 +703,9 @@ def prepare_combat_action(
         campaign_id=campaign_id,
         action_request_id=request.id,
         action_text=action_id.replace("_", " "),
-        formula=_action_roll_formula(actor, definition),
+        formula=_action_roll_formula(
+            actor, definition, spell_bonus=_spell_attack_bonus(character, action_id)
+        ),
         ability="Combat",
         skill=action_id.replace("_", " ").title(),
         dc=(
@@ -762,7 +801,8 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
         healed = min(target.max_hp - target.current_hp, max(1, healing_total))
         target.current_hp += healed
         target.death_successes = target.death_failures = 0
-        events.append(f"{actor.name} restores {healed} HP to {target.name}.")
+        recipient = "" if target.id == actor.id else f" to {target.name}"
+        events.append(f"{actor.name} restores {healed} HP{recipient}.")
         session.add(target)
     elif kind == "condition":
         targets = (
@@ -795,9 +835,11 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
     elif target:
         if roll.outcome == "success":
             damage_formula = str(definition.get("damage", actor.damage_formula))
+            sneak_formula = None
             if action_id == "sneak_attack":
-                dice = 1 + (_character_level(session, actor) - 1) // 2
-                damage_formula = f"{dice}d6"
+                # Extra dice on top of the weapon hit, not a replacement for it.
+                damage_formula = actor.damage_formula
+                sneak_formula = f"{1 + (_character_level(session, actor) - 1) // 2}d6"
             if (
                 action_id == "weapon_attack"
                 and _character_level(session, actor) >= 5
@@ -812,6 +854,10 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
             if natural == 20:
                 damage_total += roll_formula(damage_formula).total
                 events.append("Critical hit!")
+            if sneak_formula:
+                damage_total += roll_formula(sneak_formula).total
+                if natural == 20:
+                    damage_total += roll_formula(sneak_formula).total
             if "surging" in _conditions(actor):
                 damage_total += roll_formula(actor.damage_formula).total
                 _remove_condition(actor, "surging")
@@ -826,6 +872,8 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
         else:
             events.append(f"{actor.name} misses {target.name}.")
         session.add(target)
+    if kind == "attack":
+        _remove_condition(actor, "inspired")
     _remove_condition(actor, "restrained")
     session.add(actor)
     if encounter.status == "active":
@@ -898,9 +946,12 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
             continue
         attack = roll_formula(f"1d20{actor.attack_bonus:+d}")
         defense = _effective_defense(target)
-        target_conditions = _conditions(target)
-        if "exposed" in target_conditions or "blessed" in _conditions(actor):
-            attack = type(attack)(attack.formula, attack.rolls, attack.modifier, attack.total + 2)
+        bonus = 2 * sum(value in _conditions(actor) for value in ("blessed", "inspired"))
+        if bonus:
+            attack = type(attack)(
+                attack.formula, attack.rolls, attack.modifier, attack.total + bonus
+            )
+        _remove_condition(actor, "inspired")
         if attack.total >= defense:
             damage = roll_formula(actor.damage_formula).total
             if "hindered" in _conditions(actor):
@@ -925,7 +976,7 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
         [
             condition
             for condition in _conditions(protagonist)
-            if condition not in {"dodging", "shielded", "inspired", "hindered"}
+            if condition not in {"dodging", "shielded", "hindered"}
         ]
     )
     encounter.round_number += 1
@@ -936,14 +987,23 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
     session.add(protagonist)
 
 
-def _action_roll_formula(actor: Combatant, definition: dict[str, object]) -> str:
+def _spell_attack_bonus(character: Character, action_id: str) -> int | None:
+    ability = _CASTING_ABILITY.get(character.character_class)
+    if action_id not in _SPELL_ATTACKS or not ability:
+        return None
+    return ability_modifier(getattr(character, ability)) + proficiency_bonus(character.level)
+
+
+def _action_roll_formula(
+    actor: Combatant, definition: dict[str, object], *, spell_bonus: int | None = None
+) -> str:
     kind = definition["kind"]
     if kind in {"heal"}:
         return str(definition["effect"])
     if kind in {"auto_damage", "area_damage"}:
         return str(definition["damage"])
     if kind == "attack":
-        bonus = actor.attack_bonus
+        bonus = actor.attack_bonus if spell_bonus is None else spell_bonus
         if "blessed" in _conditions(actor) or "inspired" in _conditions(actor):
             bonus += 2
         if "restrained" in _conditions(actor):
@@ -954,6 +1014,8 @@ def _action_roll_formula(actor: Combatant, definition: dict[str, object]) -> str
 
 def _action_description(definition: dict[str, object]) -> str:
     pieces = [str(definition["kind"]).replace("_", " ")]
+    if definition.get("note"):
+        pieces.append(str(definition["note"]))
     if definition.get("damage"):
         pieces.append(f"{definition['damage']} damage")
     if definition.get("effect"):
@@ -997,6 +1059,8 @@ def _effective_defense(combatant: Combatant) -> int:
     if "dodging" in conditions or "shielded" in conditions:
         defense += 2
     if "restrained" in conditions:
+        defense -= 2
+    if "exposed" in conditions:
         defense -= 2
     return max(1, defense)
 

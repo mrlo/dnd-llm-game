@@ -177,7 +177,7 @@ COMBAT_ACTIONS: dict[str, dict[str, Any]] = {
         "label": "Sneak Attack",
         "kind": "attack",
         "target": "enemy",
-        "damage": "2d6",
+        "note": "weapon damage + sneak dice",
         "min_level": 1,
     },
     "cunning_action": {"label": "Cunning Action", "kind": "move", "target": "none", "min_level": 2},

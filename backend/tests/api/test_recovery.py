@@ -237,3 +237,73 @@ def test_hero_patch_keeps_omitted_fields_and_rebuilds_only_on_rule_changes(setti
         fresh = client.post("/api/heroes", json={"name": "Ref", "character_class": "Wizard"}).json()
         assert [changed[a] for a in abilities] == [fresh[a] for a in abilities]
         assert changed["max_hp"] == fresh["max_hp"]
+
+
+def _combat_roll(client: TestClient, app, campaign_id: int) -> str:
+    with Session(app.state.resources.engine) as session:
+        encounter = start_encounter(session, campaign_id, ["bandit"])
+        hero = session.exec(
+            select(Combatant)
+            .where(Combatant.encounter_id == encounter.id)
+            .where(Combatant.side == "party")
+        ).one()
+        hero.current_hp = 0
+        session.add(hero)
+        session.commit()
+        encounter_id = int(encounter.id or 0)
+    client.post(
+        f"/api/campaigns/{campaign_id}/encounters/{encounter_id}/actions/stream",
+        json={"action_id": "death_save"},
+        headers={"Idempotency-Key": "fallback-action"},
+    )
+    pending = client.get(f"/api/campaigns/{campaign_id}").json()["pending_roll"]
+    return client.post(
+        f"/api/campaigns/{campaign_id}/rolls/{pending['id']}/resolve/stream",
+        headers={"Idempotency-Key": "fallback-roll"},
+    ).text
+
+
+def test_bad_combat_prose_falls_back_to_the_combat_log(settings, monkeypatch) -> None:
+    attempts: list[str] = []
+
+    async def narrate(models, system, prompt, **kwargs):
+        attempts.append(prompt)
+        yield "A bird sings somewhere."
+
+    monkeypatch.setattr(play_routes, "bounded_narration", narrate)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        campaign_id = _campaign(client)
+        body = _combat_roll(client, app, campaign_id)
+        assert len(attempts) == 2
+        assert "event: error" not in body
+        assert "death save" in body
+        detail = client.get(f"/api/campaigns/{campaign_id}").json()
+        assert detail["pending_roll"] is None
+        assert detail["recoverable_operation"] is None
+
+
+def test_action_stream_completes_a_plain_action(settings, monkeypatch) -> None:
+    async def decide(models, context, action):
+        return fallback_roll_decision("I wait quietly")
+
+    async def narrate(*args, **kwargs):
+        yield "You wait by the gate."
+
+    monkeypatch.setattr(play_routes, "decide_roll", decide)
+    monkeypatch.setattr(play_routes, "bounded_narration", narrate)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        campaign_id = _campaign(client)
+        _finish_opening(app, campaign_id)
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/actions/stream",
+            json={"content": "I wait quietly"},
+            headers={"Idempotency-Key": "plain-action-1"},
+        )
+        assert response.status_code == 200
+        assert "You wait by the gate." in response.text
+        assert "event: error" not in response.text
+        detail = client.get(f"/api/campaigns/{campaign_id}").json()
+        assert detail["turns"][-1]["speaker"] == "DM"
+        assert detail["recoverable_operation"] is None
