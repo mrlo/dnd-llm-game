@@ -158,6 +158,13 @@ COMBAT_ACTIONS: dict[str, dict[str, Any]] = {
     "move_lane": {"label": "Change Lane", "kind": "move", "target": "none"},
     "dodge": {"label": "Dodge", "kind": "condition", "target": "self", "condition": "dodging"},
     "flee": {"label": "Attempt to Flee", "kind": "check", "target": "none"},
+    "drink_potion": {
+        "label": "Drink healing potion",
+        "kind": "heal",
+        "target": "self",
+        "effect": "2d4+2",
+        "item": "healing potion",
+    },
     "second_wind": {
         "label": "Second Wind",
         "kind": "heal",

@@ -290,6 +290,7 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                     "move_lane",
                     "dodge",
                     "flee",
+                    "drink_potion",
                     *CLASSES[character.character_class]["actions"],
                 ]
             )
@@ -297,6 +298,9 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                 if action_id == "move_lane" and "restrained" in _conditions(protagonist):
                     continue
                 definition = COMBAT_ACTIONS[action_id]
+                item = str(definition.get("item", ""))
+                if item and item not in json.loads(character.inventory_json):
+                    continue
                 if int(definition.get("min_level", 1)) > character.level:
                     continue
                 spell_level = str(definition.get("spell_level", ""))
@@ -332,7 +336,17 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                         "resource": resource_label,
                     }
                 )
+    # The outcome banner is old news once the player has acted after the fight.
+    aftermath_over = encounter.status != "active" and bool(
+        session.exec(
+            select(Turn.id)
+            .where(Turn.campaign_id == campaign_id)
+            .where(Turn.speaker == "Player")
+            .where(Turn.created_at > encounter.updated_at)
+        ).first()
+    )
     return {
+        "aftermath_over": aftermath_over,
         "id": encounter.id,
         "name": encounter.name,
         "status": encounter.status,
@@ -707,6 +721,10 @@ def prepare_combat_action(
         if remaining <= 0:
             raise ValidationError("That class feature has no uses remaining.")
         resources["class_uses"][action_id] = remaining - 1
+    if definition.get("item"):
+        inventory = json.loads(character.inventory_json)
+        inventory.remove(str(definition["item"]))
+        character.inventory_json = json.dumps(inventory)
     character.resources_json = json.dumps(resources)
     actor.resources_json = character.resources_json
     session.add(character)
@@ -811,7 +829,7 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
             events.append(f"{actor.name} fails a death save.")
         if actor.death_successes >= 3:
             events.append(f"{actor.name} stabilizes.")
-            _recover_party(session, encounter, events, "The party was rescued after the battle.")
+            _stabilise(session, encounter, actor, events)
         elif actor.death_failures >= 3:
             events.append(f"{actor.name} slips toward death.")
             _recover_party(session, encounter, events, "Defeat leaves a lasting wound and setback.")
@@ -909,6 +927,8 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
     session.add(actor)
     if encounter.status == "active":
         _run_automatic_turns(session, encounter, events)
+    if encounter.status != "active":
+        encounter.updated_at = now_utc()  # marks when the fight ended
     context["applied"] = True
     context["events"] = events
     pending.context_json = json.dumps(context)
@@ -954,6 +974,8 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
     protagonist_index = combatants.index(protagonist)
     turn_order = combatants[protagonist_index + 1 :] + combatants[:protagonist_index]
     for actor in turn_order:
+        if encounter.status != "active":
+            return
         if actor.defeated or actor.current_hp <= 0:
             continue
         if "sleeping" in _conditions(actor):
@@ -965,6 +987,8 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
             return
         enemies = [item for item in combatants if item.side == "enemy" and not item.defeated]
         party = [item for item in combatants if item.side == "party" and not item.defeated]
+        if actor.side == "party" and _companion_heal(session, actor, protagonist, events):
+            continue
         if actor.side == "party":
             target = min(enemies, key=lambda item: item.current_hp, default=None)
         else:
@@ -998,6 +1022,8 @@ def _run_automatic_turns(session: Session, encounter: Encounter, events: list[st
                 if character:
                     character.current_hp = target.current_hp
                     session.add(character)
+        else:
+            events.append(f"{actor.name} misses {target.name}.")
         _remove_condition(actor, "restrained")
         session.add(actor)
     # A companion acting last can defeat the final enemy with nobody left to notice.
@@ -1151,6 +1177,64 @@ def _recover_party(session: Session, encounter: Encounter, events: list[str], re
         state.facts_json = json.dumps(facts[-20:])
         session.add(state)
     events.append(reason)
+
+
+def _stabilise(session: Session, encounter: Encounter, hero: Combatant, events: list[str]) -> None:
+    """Three successes: allies get the hero up, or a lone hero wakes after the fight."""
+    hero.current_hp = 1
+    hero.death_successes = hero.death_failures = 0
+    ally = next(
+        (
+            item
+            for item in _combatants(session, encounter.id)
+            if item.side == "party" and item.id != hero.id and item.current_hp > 0
+        ),
+        None,
+    )
+    if ally:
+        events.append(f"{ally.name} helps {hero.name} back up with 1 HP.")
+        return
+    humanoids = any(
+        item.side == "enemy" and not item.defeated and _enemy_template(item.name) == "bandit"
+        for item in _combatants(session, encounter.id)
+    )
+    encounter.status = "defeat"
+    _clear_encounter_conditions(session, encounter)
+    events.append(
+        f"{hero.name} comes round later, taken prisoner."
+        if humanoids
+        else f"{hero.name} comes round later, left for dead."
+    )
+
+
+def _companion_heal(
+    session: Session, healer: Combatant, hero: Combatant, events: list[str]
+) -> bool:
+    """A companion with a healing spell spends it on the fallen hero instead of attacking."""
+    character = session.get(Character, healer.character_id) if healer.character_id else None
+    if not character or hero.current_hp > 0 or hero.defeated:
+        return False
+    resources = normalise_resources(
+        character.character_class, character.level, json.loads(character.resources_json)
+    )
+    slots = resources.get("spell_slots", {})
+    for action_id in ("healing_word", "cure_wounds"):
+        if action_id not in CLASSES[character.character_class]["actions"]:
+            continue
+        definition = COMBAT_ACTIONS[action_id]
+        level = str(definition.get("spell_level", ""))
+        if level and slots.get(level, 0) <= 0:
+            continue
+        if level:
+            slots[level] -= 1
+        healed = max(1, roll_formula(str(definition["effect"])).total)
+        hero.current_hp = min(hero.max_hp, healed)
+        hero.death_successes = hero.death_failures = 0
+        healer.resources_json = character.resources_json = json.dumps(resources)
+        session.add_all([character, healer, hero])
+        events.append(f"{healer.name} restores {hero.current_hp} HP to {hero.name}.")
+        return True
+    return False
 
 
 def balanced_enemy_keys(session: Session, campaign_id: int, enemy_keys: Sequence[str]) -> list[str]:

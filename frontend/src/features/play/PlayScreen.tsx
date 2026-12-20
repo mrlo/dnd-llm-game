@@ -169,7 +169,7 @@ export function PlayScreen({
               disabled={state.streaming || Boolean(state.pendingRoll) || Boolean(state.retry)}
               onSelect={(choice) => { onSetAction(cleanChoiceText(choice)); actionInput.current?.focus(); }} />
           ))}
-          {openingReady && !activeEncounter && detail.encounter && (
+          {openingReady && !activeEncounter && detail.encounter && !detail.encounter.aftermath_over && (
             <EncounterOutcome encounter={detail.encounter} />
           )}
           {openingReady && !activeEncounter && (
@@ -445,7 +445,11 @@ function PartyPanel({ characters }: { characters: Character[] }) {
                 ["INT", character.intelligence], ["WIS", character.wisdom], ["CHA", character.charisma]].map(([label, value]) =>
                 <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
             </dl>
+            {readStringList(character.conditions_json).length > 0 && (
+              <p className="hint">Conditions: {readStringList(character.conditions_json).join(", ").replaceAll("_", " ")}</p>
+            )}
             <details><summary>Inventory & resources</summary>
+              <p>Skills: {readStringList(character.skills_json).join(", ") || "None"}</p>
               <p>{readStringList(character.inventory_json).join(", ") || "No inventory listed."}</p>
               <p>{formatResources(character.resources_json)}</p>
             </details>
@@ -666,7 +670,7 @@ function EncounterPanel({ encounter, disabled, onAct }: {
 function EncounterOutcome({ encounter }: { encounter: Encounter }) {
   const labels: Record<string, string> = {
     victory: "Victory — the way forward is open.",
-    defeat: "Defeat — the party survived with a lasting setback.",
+    defeat: "Defeat — the party survived, at a cost.",
     fled: "Escaped — the party broke away from danger."
   };
   return <section className={`encounter-outcome ${encounter.status}`}>

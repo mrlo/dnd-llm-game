@@ -315,6 +315,7 @@ export type CombatActionOption = {
 };
 
 export type Encounter = {
+  aftermath_over?: boolean;
   id: number;
   name: string;
   status: "active" | "victory" | "defeat" | "fled";

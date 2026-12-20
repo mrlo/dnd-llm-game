@@ -79,7 +79,18 @@ def trim_dm_text(text: str) -> str:
         boundary = max(endings)
         if boundary >= max(80, len(clean) // 2):
             clean = clean[: boundary + 1].rstrip()
-    return clean
+    return _drop_closing_question(clean)
+
+
+def _drop_closing_question(text: str) -> str:
+    """Remove a trailing "What do you do?" aimed at the player, keeping spoken questions."""
+    match = re.search(
+        r"(?<=[.!?\n])\s+(?:so,?\s+|now,?\s+)?(?:what|how|do|will|where)\s+"
+        r"(?:(?:do|will|would|does)\s+)?you\b[^.!?\"“”\n]*\?$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return text[: match.start()].rstrip() if match else text
 
 
 def clean_choice_value(value: Any) -> str:

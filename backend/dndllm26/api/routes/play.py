@@ -596,7 +596,7 @@ async def resolve_roll_stream(
                 if updated_encounter.get("status") == "defeat":
                     yield emitter.emit(
                         "party_recovered",
-                        {"message": "The party survived with a lasting setback."},
+                        {"message": "The party survived, at a cost."},
                     )
             yield emitter.emit("done", {"status": "complete", "authoritative_refresh": True})
         except asyncio.CancelledError as exc:

@@ -324,8 +324,10 @@ def test_lore_excerpts_keep_short_chunks_whole_and_cut_long_ones_at_boundaries()
     out = format_lore([{"filename": "book.pdf", "chunk_index": 1, "text": short}])
     assert short in out
     cut = format_lore([{"filename": "book.pdf", "chunk_index": 2, "text": long_text}])
+    cut = cut.removesuffix("</lore>")
     assert cut.endswith(".")
     assert "…" not in cut
     assert len(cut) < 1700
     words = format_lore([{"filename": "b.pdf", "chunk_index": 3, "text": "alpha " * 600}])
+    words = words.removesuffix("</lore>")
     assert words.endswith("…") and not words.endswith("alph…")

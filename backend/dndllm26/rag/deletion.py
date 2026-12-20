@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import asyncio
 
 from sqlalchemy.engine import Engine
@@ -9,6 +10,8 @@ from dndllm26.core.settings import Settings
 from dndllm26.db.models import CampaignLore, LoreDocument, now_utc
 from dndllm26.rag.store import RagStore
 from dndllm26.rag.uploads import managed_pdf_path
+
+logger = logging.getLogger(__name__)
 
 
 async def finalize_lore_deletion(
@@ -43,11 +46,12 @@ async def finalize_lore_deletion(
             session.delete(document)
             session.commit()
         return True
-    except Exception as exc:
+    except Exception:
+        logger.exception("Lore deletion failed for document %s", document_id)
         with Session(engine) as session:
             document = session.get(LoreDocument, document_id)
             if document:
-                document.error = f"Deletion is pending retry: {exc}"[:1_000]
+                document.error = "Deletion is pending retry."
                 document.updated_at = now_utc()
                 session.add(document)
                 session.commit()

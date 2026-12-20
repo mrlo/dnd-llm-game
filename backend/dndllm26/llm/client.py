@@ -140,6 +140,12 @@ def _strip_thoughts(text: str) -> str:
     return cleaner.feed(text) + cleaner.flush()
 
 
+def _json_object(raw: str) -> str:
+    """Drop code fences or chatter around the outermost JSON object."""
+    start, end = raw.find("{"), raw.rfind("}")
+    return raw[start : end + 1] if 0 <= start < end else raw
+
+
 def _is_thought(data: dict[str, Any]) -> bool:
     choices = data.get("choices") or [{}]
     delta = (choices[0] or {}).get("delta") or {}
@@ -199,8 +205,11 @@ def _chat_request(
         # Gemma thinks by default and spends the token budget on it. "minimal" is the
         # only level the Gemini API accepts for these models.
         payload["reasoning_effort"] = "minimal"
-    if not endpoint.remote:
+    # OpenAI and Azure reasoning models reject a temperature, so they are left on their default.
+    if not endpoint.remote or endpoint.name not in {"openai", "azure"}:
         payload["temperature"] = temperature
+    if schema is not None and endpoint.name in {"openai", "azure", "gemini"}:
+        payload["response_format"] = {"type": "json_object"}
     return "/chat/completions", payload
 
 
@@ -290,7 +299,8 @@ class ModelService:
                     else:
                         reason = "Check the endpoint status and retry."
                     raise ModelUnavailableError(f"{endpoint.label} returned HTTP {code}. {reason}")
-                if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                encoding = response.headers.get("Content-Encoding", "identity").lower()
+                if encoding not in {"identity", "gzip", "deflate"}:  # httpx decodes these
                     raise ModelResponseError(
                         "The endpoint returned an unsupported content encoding."
                     )
@@ -396,9 +406,12 @@ class ModelService:
                             break
                         if raw.strip() == "[DONE]":
                             terminal = True
+                            if tail := cleaner.flush():
+                                emitted = True
+                                yield tail.encode("utf-8", errors="replace").decode("utf-8")
                             break
                         data = _object(raw)
-                        choice = (data.get("choices") or [{}])[0]
+                        choice = (data.get("choices") or [{}])[0] or {}
                         terminal = terminal or bool(
                             data.get("done")
                             or data.get("type") == "message_stop"
@@ -487,23 +500,23 @@ class ModelService:
         temperature: float = 0.0,
         num_predict: int = 500,
     ) -> StructuredModel:
-        raw = await self.chat_text(
-            system,
-            user,
-            model=model,
-            temperature=temperature,
-            num_predict=num_predict,
-            format_schema=schema.model_json_schema(),
-        )
-        try:
-            if raw.startswith("```"):
-                _, _, raw = raw.partition("\n")
-                raw = raw.removesuffix("```").strip()
-            return schema.model_validate_json(raw)
-        except ValidationError as exc:
-            message = "The utility model returned data outside the required schema."
-            self._mark("utility", "failed", message)
-            raise ModelResponseError(message) from exc
+        failure: ValidationError | None = None
+        for _ in range(2):  # one retry: a second sample often parses
+            raw = await self.chat_text(
+                system,
+                user,
+                model=model,
+                temperature=temperature,
+                num_predict=num_predict,
+                format_schema=schema.model_json_schema(),
+            )
+            try:
+                return schema.model_validate_json(_json_object(raw))
+            except ValidationError as exc:
+                failure = exc
+        message = "The utility model returned data outside the required schema."
+        self._mark("utility", "failed", message)
+        raise ModelResponseError(message) from failure
 
     async def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:

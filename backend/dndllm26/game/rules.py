@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from dndllm26.core.errors import ModelResponseError, ModelUnavailableError
+from dndllm26.game.combat import _TARGET_ROLE_RE
 from dndllm26.game.prompts import build_roll_decision_messages
 from dndllm26.game.schemas import (
     RollDecisionOutput,
@@ -35,7 +36,10 @@ async def decide_roll(
         logger.warning("Utility roll decision fell back to deterministic rules: %s", exc)
         decision = fallback
     normalised = normalise_roll_decision(decision, action=action)
-    if fallback.encounter_enemies and not normalised.encounter_enemies:
+    # The keyword rules only overrule the model when the action names someone to fight,
+    # so that "kick the door" does not summon an enemy.
+    named_target = bool(fallback.encounter_names) or bool(_TARGET_ROLE_RE.search(action))
+    if fallback.encounter_enemies and not normalised.encounter_enemies and named_target:
         return normalised.model_copy(
             update={
                 "requires_roll": False,

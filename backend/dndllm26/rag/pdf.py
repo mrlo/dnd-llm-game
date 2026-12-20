@@ -113,16 +113,29 @@ async def extract_pdf_isolated(
         stderr=asyncio.subprocess.DEVNULL,
         env=env,
     )
-    transfer = asyncio.create_task(worker.communicate())
+
+    async def read_output() -> bytes:
+        limit = max_characters * 8 + 65_536  # escaped JSON can be several bytes a character
+        chunks = bytearray()
+        while block := await worker.stdout.read(65_536):
+            chunks += block
+            if len(chunks) > limit:
+                worker.kill()
+                raise LoreProcessingError("The PDF produced more text than the limit allows.")
+        await worker.wait()
+        return bytes(chunks)
+
+    transfer = asyncio.create_task(read_output())
     try:
-        output, _ = await asyncio.wait_for(asyncio.shield(transfer), timeout)
+        output = await asyncio.wait_for(asyncio.shield(transfer), timeout)
     except TimeoutError as exc:
         raise LoreProcessingError("PDF extraction exceeded its time limit.") from exc
     finally:
         if worker.returncode is None:
             with suppress(ProcessLookupError):
                 worker.kill()
-            await transfer
+            with suppress(LoreProcessingError):
+                await transfer
     try:
         result = json.loads(output)
     except (ValueError, UnicodeError) as exc:
@@ -133,12 +146,17 @@ async def extract_pdf_isolated(
 
 
 def _run_worker() -> int:
-    if sys.platform == "linux":
+    if sys.platform != "win32":
         import resource
 
-        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        limit = min(n for n in (soft, hard, 768 * 1024 * 1024) if n >= 0)
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        def cap(kind: int, value: int) -> None:
+            soft, hard = resource.getrlimit(kind)
+            limit = min(n for n in (soft, hard, value) if n >= 0)
+            resource.setrlimit(kind, (limit, hard))
+
+        cap(resource.RLIMIT_CPU, 180)
+        if sys.platform == "linux":  # macOS refuses an address-space limit
+            cap(resource.RLIMIT_AS, 768 * 1024 * 1024)
     try:
         result = extract_pdf_text(
             Path(sys.argv[1]), max_pages=int(sys.argv[2]), max_characters=int(sys.argv[3])

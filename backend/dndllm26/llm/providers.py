@@ -115,9 +115,13 @@ def _endpoint(name: str, url: str, key: str, *, remote_allowed: bool) -> Endpoin
         host = "127.0.0.1"
         parsed = parsed._replace(netloc="127.0.0.1" + (f":{port}" if port else ""))
     try:
-        remote = not ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         remote = True
+    else:
+        if address.is_link_local:  # cloud metadata services live here
+            raise ValueError("Link-local model endpoint addresses are not allowed.")
+        remote = not address.is_loopback
     if remote and (parsed.scheme != "https" or not remote_allowed):
         raise ValueError(
             "Remote model endpoints require HTTPS and the corresponding remote opt-in."
