@@ -464,7 +464,8 @@ async def resolve_roll_stream(
                 "replayed": preparation.replay_status is not None,
             },
         )
-        yield emitter.emit("roll_result", asdict(preparation.dice_roll))
+        if not preparation.pending_roll.automatic:
+            yield emitter.emit("roll_result", asdict(preparation.dice_roll))
         if preparation.replay_status == "complete":
             yield emitter.emit("replay", {"status": "complete"})
             yield emitter.emit("done", {"status": "complete", "authoritative_refresh": True})
@@ -557,6 +558,11 @@ async def resolve_roll_stream(
                 authoritative_events=narrative_combat_events,
                 protagonist=hero_name,
                 party_names=tuple(character.name for character in context.characters),
+                combat_outcome=(
+                    str(updated_encounter["status"])
+                    if updated_encounter and updated_encounter.get("status") != "active"
+                    else ""
+                ),
             )
             with Session(resources.engine) as session:
                 persist_narrative(

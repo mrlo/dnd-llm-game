@@ -84,6 +84,48 @@ describe("useCampaignPlay", () => {
     expect(result.current.state.action).toBe("Run");
   });
 
+  test("an action no die can change resolves without a prompt, once", async () => {
+    vi.mocked(getJson).mockReset().mockResolvedValueOnce({
+      ...detail,
+      pending_roll: { id: 7, automatic: true, status: "pending" }
+    } as unknown as CampaignDetail).mockResolvedValue(detail);
+    vi.mocked(streamRequest).mockImplementation(async ({ onEvent }) => onEvent(done));
+    const { result } = await ready();
+    await waitFor(() => expect(result.current.state.pendingRoll).toBeNull());
+    expect(vi.mocked(streamRequest).mock.calls.map((call) => call[0].path)).toEqual([
+      "/campaigns/1/rolls/7/resolve/stream"
+    ]);
+  });
+
+  test("choosing a no-dice action sends it and resolves it", async () => {
+    const pending = { id: 9, automatic: true, status: "pending" };
+    vi.mocked(getJson)
+      .mockReset()
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValueOnce({ ...detail, pending_roll: pending } as unknown as CampaignDetail)
+      .mockResolvedValue(detail);
+    vi.mocked(streamRequest).mockImplementation(async ({ path, onEvent }) => {
+      if (path.includes("/encounters/")) {
+        onEvent({ name: "roll_required", envelope: { data: pending } } as unknown as TypedStreamEvent);
+        onEvent({ name: "done", envelope: { data: { status: "roll_required" } } } as unknown as TypedStreamEvent);
+      } else onEvent(done);
+    });
+    const { result } = await ready();
+    await act(() => result.current.submitCombatAction(3, "dodge", null));
+    await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.state.pendingRoll).toBeNull());
+  });
+
+  test("an attack still waits for the player to roll", async () => {
+    vi.mocked(getJson).mockReset().mockResolvedValue({
+      ...detail,
+      pending_roll: { id: 8, automatic: false, status: "pending" }
+    } as unknown as CampaignDetail);
+    const { result } = await ready();
+    expect(result.current.hidePrompt).toBe(false);
+    expect(streamRequest).not.toHaveBeenCalled();
+  });
+
   test("loading older turns prepends them once", async () => {
     const turn = (id: number) => ({ id, campaign_id: 1, speaker: "DM", content: `t${id}`, created_at: "" });
     vi.mocked(getJson)

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
 from sqlmodel import Session
+
+from dndllm26.core.errors import ModelResponseError
 
 from dndllm26.db.models import Character, Combatant, DiceRoll, Encounter, Hero
 from dndllm26.game import combat as combat_module
@@ -21,6 +24,8 @@ from dndllm26.game.combat import (
     start_encounter,
 )
 from dndllm26.game.dice import RollResult
+from dndllm26.game.types import WorldSnapshot
+from dndllm26.game.world import analyse_world_update
 
 
 def _fight(session: Session, character_class: str):
@@ -213,3 +218,27 @@ def test_enemy_budget_is_settled_before_narration(engine) -> None:
         assert limit_to_budget(session, campaign.id or 0, two_guards).enemy_keys == ("bandit",) * 2
         assert limit_to_budget(session, campaign.id or 0, ogres).enemy_keys == ("bandit",)
         assert encounter_detail(session, campaign.id or 0) is not None
+
+
+@pytest.mark.parametrize("combat_outcome", ["", "victory"])
+def test_choices_from_before_a_fight_are_not_reused(combat_outcome) -> None:
+    class Offline:
+        utility_model = "x"
+
+        async def chat_structured(self, *args, **kwargs):
+            raise ModelResponseError("offline")
+
+    current = WorldSnapshot(
+        current_location="Yard",
+        active_objective="Get past the guard",
+        scene_summary="A guard blocks the gate.",
+        choices=("Attack the guard.",),
+        facts=(),
+        npcs=(),
+    )
+    update = asyncio.run(
+        analyse_world_update(
+            Offline(), "The yard falls quiet.", current, combat_outcome=combat_outcome
+        )
+    )
+    assert ("Attack the guard." in update.choices) is (combat_outcome == "")

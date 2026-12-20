@@ -604,7 +604,9 @@ def prepare_roll_resolution(
                 raise ConflictError("This roll has already been claimed by another request.")
             dice = roll_formula(pending.formula, random_source=random_source)
             outcome = outcome_for(dice.total, pending.dc)
-            if dice.formula.startswith("1d20") and dice.rolls:
+            if pending_roll_snapshot(pending).automatic:
+                outcome = "success"
+            elif dice.formula.startswith("1d20") and dice.rolls:
                 if dice.rolls[0] == 20:
                     outcome = "success"
                 elif dice.rolls[0] == 1:
@@ -616,7 +618,7 @@ def prepare_roll_resolution(
                 rolls_json=json.dumps(dice.rolls),
                 modifier=dice.modifier,
                 total=dice.total,
-                dc=pending.dc,
+                dc=None if pending_roll_snapshot(pending).automatic else pending.dc,
                 outcome=outcome,
                 reason=pending.reason,
             )
@@ -626,17 +628,22 @@ def prepare_roll_resolution(
             pending.resolved_at = now_utc()
             session.add(pending)
             modifier = f" {dice.modifier:+d}" if dice.modifier else ""
-            roll_turn = Turn(
-                campaign_id=campaign_id,
-                action_request_id=request.id,
-                speaker="Roll",
-                content=(
-                    f"{pending.ability}{f' ({pending.skill})' if pending.skill else ''}: "
-                    f"{dice.formula} -> {dice.rolls}{modifier} = {dice.total} "
-                    f"vs DC {pending.dc}: {outcome}"
-                ),
+            roll_turn = (
+                None
+                if pending_roll_snapshot(pending).automatic
+                else Turn(
+                    campaign_id=campaign_id,
+                    action_request_id=request.id,
+                    speaker="Roll",
+                    content=(
+                        f"{pending.ability}{f' ({pending.skill})' if pending.skill else ''}: "
+                        f"{dice.formula} -> {dice.rolls}{modifier} = {dice.total} "
+                        f"vs DC {pending.dc}: {outcome}"
+                    ),
+                )
             )
-            session.add(roll_turn)
+            if roll_turn:
+                session.add(roll_turn)
             add_event(
                 session,
                 campaign_id,

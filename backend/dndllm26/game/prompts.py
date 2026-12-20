@@ -424,8 +424,19 @@ def build_roll_decision_messages(context: CampaignContext, action: str) -> tuple
 Player action:
 {action}
 
-Require a roll only when failure creates an interesting consequence. Do not require a roll for
-simple navigation, ordinary conversation, or safe actions. Choose a plausible ability, optional
+Most actions need no roll. Set requires_roll true only when all three hold: the outcome is in real
+doubt, something or someone opposes it, and failing would cost something that matters. Walking,
+looking around, talking, asking questions, buying, waiting and using an item normally just happen.
+Examples:
+- "Walk to the market" -> requires_roll false
+- "Ask the innkeeper what he has heard" -> requires_roll false
+- "Look around the room" -> requires_roll false
+- "Persuade the captain to release the prisoner" -> requires_roll true (Charisma, Persuasion)
+- "Slip past the sentry unseen" -> requires_roll true (Dexterity, Stealth)
+- "Climb the wet tower wall" -> requires_roll true (Strength, Athletics)
+Do not ask again for something the recent story shows already succeeded: a hero who is hidden
+stays hidden, and a trail already picked up stays picked up, until something new threatens it.
+Waiting and staying still need no roll. When in doubt, require no roll. Choose a plausible ability, optional
 skill and DC from 5-25; the engine calculates the formula from the protagonist's sheet. If
 hostilities begin, use encounter_enemies only as statistics templates and set requires_roll false.
 Put each exact established target identity in the matching encounter_names item; never rename a
@@ -445,6 +456,7 @@ def build_world_update_messages(
     authoritative_events: Sequence[str] = (),
     protagonist: str = "",
     party_names: Sequence[str] = (),
+    combat_outcome: str = "",
 ) -> tuple[str, str]:
     system = (
         "You are the utility model for a D&D web app. Convert DM narration into compact UI "
@@ -496,6 +508,12 @@ outcomes, return placeholders, or treat atmosphere as a durable fact. Never retu
 as an NPC. Suggested actions address the protagonist as the player and must never suggest speaking,
 signaling, approaching, or otherwise interacting with the protagonist as a separate person.
 """.strip()
+    if combat_outcome:
+        user += (
+            f"\n\nThe fight just ended ({combat_outcome}). Offer only choices about what to do "
+            "next. Never offer to attack, fight or defend against anyone from that fight, and "
+            "replace an objective that was only about winning it."
+        )
     return system, user
 
 
@@ -518,13 +536,10 @@ def build_roll_resolution_prompt(
         if any("death save" in event.casefold() for event in authoritative_events)
         else ""
     )
-    user = f"""
-{_context_block(context)}
-
-Player action:
-{pending.action_text}
-
-Required check:
+    check = (
+        "No dice were needed: the action simply happens. Do not mention a roll."
+        if pending.automatic
+        else f"""Required check:
 {pending.ability}{skill}, DC {pending.dc}
 Reason: {pending.reason}
 
@@ -533,7 +548,15 @@ Formula: {roll.formula}
 Rolls: {list(roll.rolls)}
 Modifier: {roll.modifier}
 Total: {roll.total}
-Outcome: {roll.outcome}
+Outcome: {roll.outcome}"""
+    )
+    user = f"""
+{_context_block(context)}
+
+Player action:
+{pending.action_text}
+
+{check}
 
 Relevant lore:
 {format_lore(lore) or "No retrieved lore."}

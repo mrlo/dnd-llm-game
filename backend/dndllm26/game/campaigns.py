@@ -27,7 +27,7 @@ from dndllm26.db.models import (
     now_utc,
 )
 from dndllm26.game.text import clean_choice_list
-from dndllm26.game.catalog import ABILITIES, build_hero_sheet
+from dndllm26.game.catalog import is_automatic_action, ABILITIES, build_hero_sheet
 from dndllm26.game.combat import encounter_detail
 from dndllm26.game.types import (
     CampaignContext,
@@ -93,6 +93,8 @@ def pending_roll_snapshot(pending: PendingRoll) -> PendingRollSnapshot:
         reason=pending.reason,
         narration=pending.narration,
         status=pending.status,
+        automatic=pending.purpose == "combat_action"
+        and is_automatic_action(str(json.loads(pending.context_json or "{}").get("action_id", ""))),
     )
 
 
@@ -460,6 +462,7 @@ def campaign_detail(
     last_roll = session.exec(
         select(DiceRoll)
         .where(DiceRoll.campaign_id == campaign_id)
+        .where(DiceRoll.dc.is_not(None))  # no-dice actions are not worth showing
         .order_by(DiceRoll.created_at.desc(), DiceRoll.id.desc())
     ).first()
     quests = session.exec(

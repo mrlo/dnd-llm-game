@@ -234,7 +234,7 @@ export default function App() {
           onToggleCollapsed={toggleRail} onRestore={(id) => void updateCampaign(id, { archived: false })} />
         <PlayScreen detail={play.detail?.campaign.id === activeId ? play.detail : null} state={initializing && !activeId ? { ...play.state, phase: "loading", statusMessage: "Loading your adventures..." } : play.state} onSetAction={play.setAction}
           onSubmitAction={play.submitAction} onSubmitCombatAction={play.submitCombatAction}
-          onResolvePendingRoll={play.resolvePendingRoll} onRetry={play.retry} onCancel={play.cancel}
+          onResolvePendingRoll={play.resolvePendingRoll} hidePrompt={play.hidePrompt} onRetry={play.retry} onCancel={play.cancel}
           onGenerateOpening={() => play.generateOpening()}
           onClearError={() => play.dispatch({ type: "clear_error" })} onLoadOlderTurns={play.loadOlderTurns}
           onRest={play.rest} onCompleteQuest={play.completeQuest} onCreateCampaign={() => setShowCampaignDialog(true)}

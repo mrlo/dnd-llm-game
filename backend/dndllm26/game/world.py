@@ -71,11 +71,20 @@ async def analyse_world_update(
     bootstrap: bool = False,
     protagonist: str = "",
     party_names: tuple[str, ...] = (),
+    combat_outcome: str = "",
 ) -> WorldUpdate:
     parsed_choices = extract_choices(dm_text)
+    # Choices offered before a fight may target people who are no longer standing.
+    previous = [] if combat_outcome else list(current.choices)
+    if combat_outcome:
+        previous = [
+            "Check on the wounded and take stock.",
+            "Search the area.",
+            "Move on before anyone else arrives.",
+        ]
     fallback_choices = (
         parsed_choices
-        or list(current.choices)
+        or previous
         or [
             "Ask a follow-up question.",
             "Inspect the immediate area.",
@@ -97,6 +106,7 @@ async def analyse_world_update(
         authoritative_events=authoritative_events,
         protagonist=protagonist,
         party_names=party_names,
+        combat_outcome=combat_outcome,
     )
     try:
         extracted = await models.chat_structured(

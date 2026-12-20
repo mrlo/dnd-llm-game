@@ -367,3 +367,48 @@ def test_companion_turns_over_the_api(settings, monkeypatch, finisher) -> None:
         assert "event: error" not in body
         status = client.get(f"/api/campaigns/{campaign_id}").json()["encounter"]["status"]
         assert status == ("victory" if finisher == "companion" else "active")
+
+
+def test_dodge_needs_no_dice_and_an_attack_does(settings, monkeypatch) -> None:
+    async def narrate(*args, **kwargs):
+        yield "Steel flashes."
+
+    monkeypatch.setattr(play_routes, "bounded_narration", narrate)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        campaign_id = _campaign(client)
+        with Session(app.state.resources.engine) as session:
+            encounter = start_encounter(session, campaign_id, ["bandit"])
+            members = session.exec(
+                select(Combatant).where(Combatant.encounter_id == encounter.id)
+            ).all()
+            hero = next(item for item in members if item.side == "party")
+            enemy = next(item for item in members if item.side == "enemy")
+            hero.initiative, enemy.initiative = 30, 1
+            hero.current_hp = hero.max_hp = 200
+            encounter.turn_index = 0
+            encounter.status = "active"
+            session.add_all([hero, enemy, encounter])
+            session.commit()
+            encounter_id, enemy_id = int(encounter.id or 0), int(enemy.id or 0)
+        url = f"/api/campaigns/{campaign_id}/encounters/{encounter_id}/actions/stream"
+        client.post(url, json={"action_id": "dodge"}, headers={"Idempotency-Key": "auto-dodge-1"})
+        pending = client.get(f"/api/campaigns/{campaign_id}").json()["pending_roll"]
+        assert pending["automatic"] is True
+        body = client.post(
+            f"/api/campaigns/{campaign_id}/rolls/{pending['id']}/resolve/stream",
+            headers={"Idempotency-Key": "auto-dodge-2"},
+        ).text
+        assert "event: error" not in body
+        assert "event: roll_result" not in body
+        detail = client.get(f"/api/campaigns/{campaign_id}").json()
+        assert detail["last_roll"] is None
+        rolls = [turn["content"] for turn in detail["turns"] if turn["speaker"] == "Roll"]
+        assert not any("vs DC" in content for content in rolls)
+        client.post(
+            url,
+            json={"action_id": "weapon_attack", "target_id": enemy_id},
+            headers={"Idempotency-Key": "auto-attack-1"},
+        )
+        pending = client.get(f"/api/campaigns/{campaign_id}").json()["pending_roll"]
+        assert pending["automatic"] is False

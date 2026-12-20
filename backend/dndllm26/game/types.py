@@ -62,6 +62,8 @@ class PendingRollSnapshot:
     reason: str
     narration: str
     status: str
+    # No dice decide this one (a dodge, a buff, a move), so the client resolves it unprompted.
+    automatic: bool = False
 
 
 @dataclass(frozen=True, slots=True)

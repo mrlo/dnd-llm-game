@@ -30,6 +30,7 @@ export function PlayScreen({
   onSubmitAction,
   onSubmitCombatAction,
   onResolvePendingRoll,
+  hidePrompt = false,
   onGenerateOpening,
   onRetry,
   onCancel,
@@ -53,6 +54,7 @@ export function PlayScreen({
   onSubmitCombatAction: (encounterId: number, actionId: string, targetId: number | null,
     destinationLane?: "front" | "back" | null) => Promise<void>;
   onResolvePendingRoll: () => Promise<void>;
+  hidePrompt?: boolean;
   onGenerateOpening: () => Promise<void>;
   onRetry: () => Promise<void>;
   onCancel: () => void;
@@ -139,7 +141,7 @@ export function PlayScreen({
               <Square size={15} aria-hidden="true" /> Stop
             </button>
           </div>}
-          {state.pendingRoll && (
+          {state.pendingRoll && !hidePrompt && (
             <RollPrompt
               pendingRoll={state.pendingRoll}
               streaming={state.streaming}

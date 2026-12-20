@@ -457,3 +457,8 @@ def build_hero_sheet(
             },
         ),
     }
+
+
+def is_automatic_action(action_id: str) -> bool:
+    """Actions whose effect never depends on a die."""
+    return str(COMBAT_ACTIONS.get(action_id, {}).get("kind")) in {"condition", "move"}

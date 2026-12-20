@@ -359,6 +359,21 @@ export function useCampaignPlay(
     );
   }, [campaignId, runOperation, state.pendingRoll, state.retry, state.streaming]);
 
+  // Actions no die can change (dodge, buffs, moving) resolve on their own. Each is tried
+  // once; if that fails the roll prompt appears so the player can retry it.
+  const autoStarted = useRef<number | null>(null);
+  const [autoTried, setAutoTried] = useState<number | null>(null);
+  useEffect(() => {
+    const pending = state.pendingRoll;
+    if (!pending?.automatic || state.streaming || state.retry) return;
+    if (autoStarted.current === pending.id || streamController.current) return;
+    autoStarted.current = pending.id;
+    void resolvePendingRoll().finally(() => setAutoTried(pending.id));
+  }, [resolvePendingRoll, state.pendingRoll, state.retry, state.streaming]);
+  const hidePrompt = Boolean(
+    state.pendingRoll?.automatic && !state.retry && autoTried !== state.pendingRoll.id
+  );
+
   const submitCombatAction = useCallback(async (
     encounterId: number,
     actionId: string,
@@ -433,6 +448,7 @@ export function useCampaignPlay(
   return {
     detail,
     state,
+    hidePrompt,
     mutationPending,
     dispatch,
     setAction,
