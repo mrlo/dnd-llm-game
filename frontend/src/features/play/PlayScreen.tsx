@@ -37,6 +37,7 @@ export function PlayScreen({
   onClearError,
   onLoadOlderTurns,
   onRest,
+  onUseItem,
   onCompleteQuest,
   onCreateCampaign,
   onOpenParty,
@@ -62,6 +63,7 @@ export function PlayScreen({
   onLoadOlderTurns: () => Promise<void>;
   onRest: (kind: "short" | "long", hitDice?: number) => Promise<void>;
   onCompleteQuest: (questId: number) => Promise<void>;
+  onUseItem?: (characterId: number, item: string) => Promise<void>;
   onCreateCampaign: () => void;
   onOpenParty: () => void;
   onOpenJournal: () => void;
@@ -189,7 +191,9 @@ export function PlayScreen({
 
       </div>
       {utilityDrawer === "party" && <Drawer title="Party" eyebrow="Character Sheets" onClose={onCloseUtilityDrawer}>
-        <PartyPanel characters={detail.characters} />
+        <PartyPanel characters={detail.characters} onUseItem={onUseItem}
+          itemsBlocked={Boolean(activeEncounter) || Boolean(mutationPending) || state.streaming
+            || Boolean(state.pendingRoll) || Boolean(state.retry)} />
       </Drawer>}
       {utilityDrawer === "journal" && <Drawer title="Adventure Journal" eyebrow="World & Timeline" onClose={onCloseUtilityDrawer}>
         <div className="journal-stack">
@@ -420,7 +424,13 @@ function RollPrompt({
   );
 }
 
-function PartyPanel({ characters }: { characters: Character[] }) {
+function PartyPanel({ characters, onUseItem, itemsBlocked = false }: {
+  characters: Character[];
+  onUseItem?: (characterId: number, item: string) => Promise<void>;
+  itemsBlocked?: boolean;
+}) {
+  const needsTending = characters.some((character) =>
+    character.current_hp <= 0 || readStringList(character.conditions_json).includes("wounded"));
   return (
     <section className="rail-panel">
       <div className="rail-title">
@@ -452,6 +462,20 @@ function PartyPanel({ characters }: { characters: Character[] }) {
               <p>Skills: {readStringList(character.skills_json).join(", ") || "None"}</p>
               <p>{readStringList(character.inventory_json).join(", ") || "No inventory listed."}</p>
               <p>{formatResources(character.resources_json)}</p>
+              {readStringList(character.inventory_json).includes("healing potion") && (
+                <button type="button" className="secondary small-action"
+                  disabled={itemsBlocked || character.current_hp >= character.max_hp}
+                  onClick={() => void onUseItem?.(character.id, "healing potion")}>
+                  Drink healing potion
+                </button>
+              )}
+              {readStringList(character.inventory_json).includes("healer's kit") && (
+                <button type="button" className="secondary small-action"
+                  disabled={itemsBlocked || !needsTending}
+                  onClick={() => void onUseItem?.(character.id, "healer's kit")}>
+                  Use healer's kit
+                </button>
+              )}
             </details>
           </article>
         ))}

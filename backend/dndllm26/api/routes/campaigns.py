@@ -14,6 +14,7 @@ from dndllm26.api.schemas import (
     CampaignSummaryOut,
     CampaignUpdate,
     RestRequest,
+    UseItemRequest,
 )
 from dndllm26.core.resources import AppResources
 from dndllm26.db.models import (
@@ -35,7 +36,7 @@ from dndllm26.game.campaigns import (
     create_campaign,
     list_campaigns,
 )
-from dndllm26.game.progression import complete_quest, rest_party
+from dndllm26.game.progression import complete_quest, rest_party, use_item
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
@@ -212,6 +213,15 @@ def rest(
         "kind": payload.kind,
         "events": rest_party(session, campaign_id, payload.kind, payload.hit_dice),
     }
+
+
+@router.post("/{campaign_id}/items/use")
+def use(
+    campaign_id: int,
+    payload: UseItemRequest,
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    return {"events": use_item(session, campaign_id, payload.character_id, payload.item)}
 
 
 @router.post("/{campaign_id}/quests/{quest_id}/complete")

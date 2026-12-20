@@ -8,6 +8,7 @@ import json
 import pytest
 from sqlmodel import Session
 
+from dndllm26.core.errors import ConflictError
 from dndllm26.db.models import Character, Combatant, DiceRoll, Encounter, Hero, Turn
 from dndllm26.game import combat as combat_module
 from dndllm26.game import rules
@@ -21,6 +22,7 @@ from dndllm26.game.combat import (
 )
 from dndllm26.game.dice import RollResult
 from dndllm26.game.prompts import format_lore
+from dndllm26.game.progression import use_item
 from dndllm26.game.rules import decide_roll
 from dndllm26.game.schemas import RollDecisionOutput
 from dndllm26.game.text import trim_dm_text
@@ -214,3 +216,45 @@ def test_keyword_rules_only_start_fights_against_someone(monkeypatch, action, fi
 def test_link_local_model_endpoints_are_refused() -> None:
     with pytest.raises(ValueError, match="Link-local"):
         _endpoint("compatible", "https://169.254.169.254/v1", "", remote_allowed=True)
+
+
+def test_a_healers_kit_gets_a_fallen_ally_up_and_wears_out(engine, monkeypatch) -> None:
+    with Session(engine) as session:
+        campaign, encounter, actor, companions = _fight(session, "Ranger", "Fighter")
+        monkeypatch.setattr(combat_module, "roll_formula", _always(1))
+        assert "use_healers_kit" not in [
+            item["id"] for item in encounter_detail(session, campaign.id)["legal_actions"]
+        ]
+        ally = companions[0]
+        ally.current_hp = 0
+        session.add(ally)
+        session.commit()
+        events = _act(session, campaign, encounter, "use_healers_kit", 0)
+        assert any("back up with 1 HP" in event for event in events)
+        character = session.get(Character, actor.character_id)
+        assert json.loads(character.resources_json)["kit_uses"] == 9
+
+
+def test_items_can_be_used_between_fights(engine, monkeypatch) -> None:
+    with Session(engine) as session:
+        campaign, encounter, actor, companions = _fight(session, "Fighter", "Ranger")
+        encounter.status = "victory"
+        hero = session.get(Character, actor.character_id)
+        ranger = session.get(Character, companions[0].character_id)
+        hero.current_hp = 0
+        session.add_all([encounter, hero])
+        session.commit()
+        use_item(session, campaign.id, ranger.id, "healer's kit")
+        assert hero.current_hp == 1
+        use_item(session, campaign.id, hero.id, "healing potion")
+        assert hero.current_hp > 1
+        assert "healing potion" not in json.loads(hero.inventory_json)
+        with pytest.raises(ConflictError, match="no healing potion"):
+            use_item(session, campaign.id, hero.id, "healing potion")
+        hero.conditions_json = '["wounded"]'
+        ranger.resources_json = json.dumps({"kit_uses": 1})
+        session.add_all([hero, ranger])
+        session.commit()
+        use_item(session, campaign.id, ranger.id, "healer's kit")
+        assert json.loads(hero.conditions_json) == []
+        assert "healer's kit" not in json.loads(ranger.inventory_json)

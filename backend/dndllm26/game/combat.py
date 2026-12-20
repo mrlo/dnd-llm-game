@@ -26,6 +26,7 @@ from dndllm26.db.models import (
 from dndllm26.game.catalog import (
     CLASSES,
     COMBAT_ACTIONS,
+    spend_item,
     ENEMIES,
     ability_modifier,
     normalise_resources,
@@ -291,6 +292,7 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                     "dodge",
                     "flee",
                     "drink_potion",
+                    "use_healers_kit",
                     *CLASSES[character.character_class]["actions"],
                 ]
             )
@@ -300,6 +302,8 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                 definition = COMBAT_ACTIONS[action_id]
                 item = str(definition.get("item", ""))
                 if item and item not in json.loads(character.inventory_json):
+                    continue
+                if definition["kind"] == "tend" and not _fallen_ally(combatants, protagonist):
                     continue
                 if int(definition.get("min_level", 1)) > character.level:
                     continue
@@ -723,7 +727,7 @@ def prepare_combat_action(
         resources["class_uses"][action_id] = remaining - 1
     if definition.get("item"):
         inventory = json.loads(character.inventory_json)
-        inventory.remove(str(definition["item"]))
+        spend_item(inventory, resources, str(definition["item"]))
         character.inventory_json = json.dumps(inventory)
     character.resources_json = json.dumps(resources)
     actor.resources_json = character.resources_json
@@ -839,6 +843,13 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
         _clear_encounter_conditions(session, encounter)
     elif action_id == "flee":
         events.append(f"{actor.name} cannot find a safe route out.")
+    elif kind == "tend":
+        ally = _fallen_ally(_combatants(session, encounter.id), actor)
+        if ally:
+            ally.current_hp = 1
+            ally.death_successes = ally.death_failures = 0
+            session.add(ally)
+            events.append(f"{actor.name} gets {ally.name} back up with 1 HP.")
     elif kind == "move":
         actor.lane = str(context.get("destination_lane") or actor.lane)
         events.append(f"{actor.name} moves to the {actor.lane} lane.")
@@ -1204,6 +1215,17 @@ def _stabilise(session: Session, encounter: Encounter, hero: Combatant, events: 
         f"{hero.name} comes round later, taken prisoner."
         if humanoids
         else f"{hero.name} comes round later, left for dead."
+    )
+
+
+def _fallen_ally(combatants: Sequence[Combatant], hero: Combatant) -> Combatant | None:
+    return next(
+        (
+            item
+            for item in combatants
+            if item.side == "party" and item.id != hero.id and item.current_hp <= 0
+        ),
+        None,
     )
 
 

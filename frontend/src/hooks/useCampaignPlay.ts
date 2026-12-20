@@ -430,6 +430,21 @@ export function useCampaignPlay(
     }
   }, [campaignId, detail?.encounter?.status, mutationPending, onOperationSettled, refreshDetail, state.pendingRoll, state.retry, state.streaming]);
 
+  const useItem = useCallback(async (characterId: number, item: string) => {
+    if (!campaignId || mutationPending || state.streaming || state.pendingRoll || state.retry) return;
+    setMutationPending(`item-${characterId}`);
+    try {
+      await postJson(`/campaigns/${campaignId}/items/use`, { character_id: characterId, item });
+      await refreshDetail(campaignId);
+      await onOperationSettled?.();
+    } catch (error: unknown) {
+      try { await refreshDetail(campaignId); } catch { /* Preserve the mutation error. */ }
+      dispatch({ type: "operation_error", message: errorMessage(error), retryable: false });
+    } finally {
+      setMutationPending(null);
+    }
+  }, [campaignId, mutationPending, onOperationSettled, refreshDetail, state.pendingRoll, state.retry, state.streaming]);
+
   const completeQuest = useCallback(async (questId: number) => {
     if (!campaignId || mutationPending || state.streaming || state.pendingRoll || state.retry) return;
     setMutationPending(`quest-${questId}`);
@@ -460,6 +475,7 @@ export function useCampaignPlay(
     cancel,
     loadOlderTurns,
     rest,
+    useItem,
     completeQuest,
     generateOpening
   };

@@ -16,7 +16,7 @@ from dndllm26.db.models import (
     WorldState,
     now_utc,
 )
-from dndllm26.game.catalog import CLASSES, ability_modifier, normalise_resources
+from dndllm26.game.catalog import CLASSES, ability_modifier, normalise_resources, spend_item
 from dndllm26.game.dice import roll_formula
 
 LEVEL_THRESHOLDS = {1: 0, 2: 1, 3: 2, 4: 4, 5: 6}
@@ -78,6 +78,8 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
                     "hit_dice": character.level,
                 }
             )
+            if "kit_uses" in resources:  # supplies are not replaced by sleeping
+                refreshed["kit_uses"] = resources["kit_uses"]
             resources = refreshed
             character.conditions_json = "[]"
             events.append(f"{character.name} completes a long rest.")
@@ -106,6 +108,58 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
     session.add(campaign)
     session.commit()
     return events
+
+
+def use_item(session: Session, campaign_id: int, character_id: int, item: str) -> list[str]:
+    """Use a potion or healer's kit between fights."""
+    campaign = playable_campaign(session, campaign_id)
+    _require_idle(session, campaign_id)
+    if session.exec(
+        select(Encounter.id)
+        .where(Encounter.campaign_id == campaign_id)
+        .where(Encounter.status == "active")
+    ).first():
+        raise ConflictError("Use items through the combat actions during an encounter.")
+    party = session.exec(
+        select(Character).where(Character.campaign_id == campaign_id).order_by(Character.id)
+    ).all()
+    user = next((member for member in party if member.id == character_id), None)
+    if not user:
+        raise NotFoundError("Character not found.")
+    inventory = json.loads(user.inventory_json)
+    if item not in inventory:
+        raise ConflictError(f"{user.name} has no {item}.")
+    if item == "healing potion":
+        if user.current_hp >= user.max_hp:
+            raise ConflictError(f"{user.name} is already at full health.")
+        healed = min(user.max_hp - user.current_hp, roll_formula("2d4+2").total)
+        user.current_hp += healed
+        event = f"{user.name} drinks a healing potion and recovers {healed} HP."
+    else:
+        fallen = next((member for member in party if member.current_hp <= 0), None)
+        hurt = fallen or next(
+            (member for member in party if "wounded" in json.loads(member.conditions_json)), None
+        )
+        if not hurt:
+            raise ConflictError("Nobody needs tending.")
+        if fallen:
+            fallen.current_hp = 1
+            event = f"{user.name} gets {fallen.name} back up with 1 HP."
+        else:
+            conditions = [c for c in json.loads(hurt.conditions_json) if c != "wounded"]
+            hurt.conditions_json = json.dumps(conditions)
+            event = f"{user.name} treats {hurt.name}'s wounds."
+        session.add(hurt)
+    resources = json.loads(user.resources_json)
+    spend_item(inventory, resources, item)
+    user.inventory_json = json.dumps(inventory)
+    user.resources_json = json.dumps(resources)
+    session.add(user)
+    session.add(Turn(campaign_id=campaign_id, speaker="System", content=event))
+    campaign.updated_at = now_utc()
+    session.add(campaign)
+    session.commit()
+    return [event]
 
 
 def _next_quest(session: Session, campaign_id: int, milestone_points: int) -> Quest | None:

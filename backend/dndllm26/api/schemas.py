@@ -136,6 +136,11 @@ class CombatAction(BaseModel):
     destination_lane: Literal["front", "back"] | None = None
 
 
+class UseItemRequest(BaseModel):
+    character_id: int
+    item: Literal["healing potion", "healer's kit"]
+
+
 class RestRequest(BaseModel):
     kind: Literal["short", "long"]
     hit_dice: int = Field(default=1, ge=0, le=5)

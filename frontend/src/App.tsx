@@ -237,7 +237,7 @@ export default function App() {
           onResolvePendingRoll={play.resolvePendingRoll} hidePrompt={play.hidePrompt} onRetry={play.retry} onCancel={play.cancel}
           onGenerateOpening={() => play.generateOpening()}
           onClearError={() => play.dispatch({ type: "clear_error" })} onLoadOlderTurns={play.loadOlderTurns}
-          onRest={play.rest} onCompleteQuest={play.completeQuest} onCreateCampaign={() => setShowCampaignDialog(true)}
+          onRest={play.rest} onUseItem={play.useItem} onCompleteQuest={play.completeQuest} onCreateCampaign={() => setShowCampaignDialog(true)}
           onOpenParty={() => setDrawer("party")} onOpenJournal={() => setDrawer("journal")}
           utilityDrawer={drawer === "party" || drawer === "journal" ? drawer : null}
           onCloseUtilityDrawer={() => setDrawer(null)} mutationPending={play.mutationPending}

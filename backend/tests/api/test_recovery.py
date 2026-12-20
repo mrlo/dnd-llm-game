@@ -412,3 +412,15 @@ def test_dodge_needs_no_dice_and_an_attack_does(settings, monkeypatch) -> None:
         )
         pending = client.get(f"/api/campaigns/{campaign_id}").json()["pending_roll"]
         assert pending["automatic"] is False
+
+
+def test_item_use_over_the_api(settings) -> None:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        campaign_id = _campaign(client)
+        hero = client.get(f"/api/campaigns/{campaign_id}").json()["characters"][0]
+        response = client.post(
+            f"/api/campaigns/{campaign_id}/items/use",
+            json={"character_id": hero["id"], "item": "healing potion"},
+        )
+        assert response.status_code == 409  # already at full health

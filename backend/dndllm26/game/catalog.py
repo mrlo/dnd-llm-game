@@ -165,6 +165,13 @@ COMBAT_ACTIONS: dict[str, dict[str, Any]] = {
         "effect": "2d4+2",
         "item": "healing potion",
     },
+    "use_healers_kit": {
+        "label": "Use healer's kit",
+        "kind": "tend",
+        "target": "party",
+        "item": "healer's kit",
+        "note": "gets a fallen ally up with 1 HP",
+    },
     "second_wind": {
         "label": "Second Wind",
         "kind": "heal",
@@ -466,6 +473,19 @@ def build_hero_sheet(
     }
 
 
+HEALERS_KIT_USES = 10
+
+
+def spend_item(inventory: list[str], resources: dict[str, Any], item: str) -> None:
+    """A potion is gone once drunk; a healer's kit lasts for several uses."""
+    if item == "healer's kit":
+        resources["kit_uses"] = int(resources.get("kit_uses", HEALERS_KIT_USES)) - 1
+        if resources["kit_uses"] > 0:
+            return
+        del resources["kit_uses"]
+    inventory.remove(item)
+
+
 def is_automatic_action(action_id: str) -> bool:
     """Actions whose effect never depends on a die."""
-    return str(COMBAT_ACTIONS.get(action_id, {}).get("kind")) in {"condition", "move"}
+    return str(COMBAT_ACTIONS.get(action_id, {}).get("kind")) in {"condition", "move", "tend"}
