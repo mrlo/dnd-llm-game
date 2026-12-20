@@ -15,6 +15,7 @@ from dndllm26.game.combat import (
     CombatAssessment,
     apply_combat_roll,
     encounter_detail,
+    hold_back_note,
     limit_to_budget,
     prepare_combat_action,
     start_encounter,
@@ -128,7 +129,7 @@ def test_sneak_attack_adds_to_the_weapon_hit(engine, monkeypatch) -> None:
 
         monkeypatch.setattr(combat_module, "roll_formula", fake)
         _act(session, campaign, encounter, "sneak_attack", enemy)
-        assert rolled[:2] == ["1d8+2", "1d6"]
+        assert rolled[:2] == ["1d8+3", "1d6"]
 
 
 def test_front_line_blocks_melee_on_the_back_line_from_either_lane(engine) -> None:
@@ -175,6 +176,29 @@ def test_death_save_outcomes(engine, monkeypatch, naturals, status, hp_at_least)
         assert actor.current_hp >= hp_at_least
 
 
+def test_weapon_damage_follows_the_ability_score(engine) -> None:
+    with Session(engine) as session:
+        _, _, actor, _ = _fight(session, "Wizard")
+        character = session.get(Character, actor.character_id)
+        assert character is not None
+        modifier = (character.strength - 10) // 2
+        assert actor.damage_formula == (f"1d8{modifier:+d}" if modifier else "1d8")
+
+
+def test_extra_enemies_already_narrated_are_explained(engine) -> None:
+    with Session(engine) as session:
+        campaign, _, _, _ = _fight(session, "Fighter")
+        three = CombatAssessment(
+            starts=True,
+            enemy_keys=("bandit",) * 3,
+            display_names=("Guard 1", "Guard 2", "Guard 3"),
+        )
+        limited = limit_to_budget(session, campaign.id or 0, three)
+        note = hold_back_note(three, limited)
+        assert note == "Only Guard 1 and Guard 2 step in to fight; the others hang back."
+        assert hold_back_note(limited, limited) == ""
+
+
 def test_enemy_budget_is_settled_before_narration(engine) -> None:
     with Session(engine) as session:
         campaign, encounter, _, _ = _fight(session, "Fighter")
@@ -183,7 +207,9 @@ def test_enemy_budget_is_settled_before_narration(engine) -> None:
             enemy_keys=("bandit", "bandit"),
             display_names=("Guard 1", "Guard 2"),
         )
-        limited = limit_to_budget(session, campaign.id or 0, two_guards)
-        assert limited.enemy_keys == ("bandit",)
-        assert limited.display_names == ("Guard",)
+        ogres = CombatAssessment(
+            starts=True, enemy_keys=("ogre", "ogre"), display_names=("Brute 1", "Brute 2")
+        )
+        assert limit_to_budget(session, campaign.id or 0, two_guards).enemy_keys == ("bandit",) * 2
+        assert limit_to_budget(session, campaign.id or 0, ogres).enemy_keys == ("bandit",)
         assert encounter_detail(session, campaign.id or 0) is not None

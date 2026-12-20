@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlmodel import Session, select
 
 from dndllm26.api.routes import play as play_routes
 from dndllm26.api.sse import GuardedStreamingResponse
-from dndllm26.db.models import ActionRequest, Combatant
+from dndllm26.db.models import ActionRequest, Character, Combatant
 from dndllm26.game.combat import start_encounter
 from dndllm26.game.dice import RollResult
 from dndllm26.game.play import (
@@ -307,3 +308,62 @@ def test_action_stream_completes_a_plain_action(settings, monkeypatch) -> None:
         detail = client.get(f"/api/campaigns/{campaign_id}").json()
         assert detail["turns"][-1]["speaker"] == "DM"
         assert detail["recoverable_operation"] is None
+
+
+@pytest.mark.parametrize("finisher", ["companion", "nobody"])
+def test_companion_turns_over_the_api(settings, monkeypatch, finisher) -> None:
+    async def narrate(*args, **kwargs):
+        yield "The dust settles."
+
+    monkeypatch.setattr(play_routes, "bounded_narration", narrate)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        first = client.get("/api/heroes").json()[0]
+        second = client.post("/api/heroes", json={"name": "Ally"}).json()
+        campaign_id = client.post(
+            "/api/campaigns",
+            json={
+                "title": "Pair",
+                "setting": "A yard.",
+                "tone": "heroic",
+                "protagonist_id": first["id"],
+                "companion_ids": [second["id"]],
+                "lore_document_ids": [],
+            },
+        ).json()["id"]
+        with Session(app.state.resources.engine) as session:
+            encounter = start_encounter(session, campaign_id, ["bandit"])
+            members = session.exec(
+                select(Combatant).where(Combatant.encounter_id == encounter.id)
+            ).all()
+            companion = next(
+                item
+                for item in members
+                if item.character_id
+                and session.get(Character, item.character_id).role != "protagonist"
+            )
+            hero = next(item for item in members if item.side == "party" and item != companion)
+            enemy = next(item for item in members if item.side == "enemy")
+            hero.initiative, enemy.initiative, companion.initiative = 30, 20, 10
+            hero.current_hp = hero.max_hp = 100
+            enemy.current_hp = 1 if finisher == "companion" else 100
+            enemy.max_hp = 100
+            companion.attack_bonus = 100 if finisher == "companion" else -100
+            encounter.turn_index = 0
+            encounter.status = "active"
+            session.add_all([hero, enemy, companion, encounter])
+            session.commit()
+            encounter_id = int(encounter.id or 0)
+        client.post(
+            f"/api/campaigns/{campaign_id}/encounters/{encounter_id}/actions/stream",
+            json={"action_id": "dodge"},
+            headers={"Idempotency-Key": "companion-dodge"},
+        )
+        pending = client.get(f"/api/campaigns/{campaign_id}").json()["pending_roll"]
+        body = client.post(
+            f"/api/campaigns/{campaign_id}/rolls/{pending['id']}/resolve/stream",
+            headers={"Idempotency-Key": "companion-roll"},
+        ).text
+        assert "event: error" not in body
+        status = client.get(f"/api/campaigns/{campaign_id}").json()["encounter"]["status"]
+        assert status == ("victory" if finisher == "companion" else "active")

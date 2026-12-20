@@ -20,6 +20,7 @@ from dndllm26.game.combat import (
     assess_combat,
     active_encounter,
     encounter_detail,
+    hold_back_note,
     limit_to_budget,
     normalise_npc_identity,
     start_encounter,
@@ -317,10 +318,14 @@ async def stream_action(
                     known_npcs=preparation.context.world.npcs,
                     context_text=combat_context,
                 )
+                described = combat
                 with Session(resources.engine) as session:
                     combat = limit_to_budget(session, campaign_id, combat)
                 corrected = await validate_transition(dm_text) if combat.starts else dm_text
                 corrected = await ensure_second_person(resources.models, corrected, hero_name)
+                note = hold_back_note(described, combat)
+                if note:
+                    corrected = f"{corrected} {note}"
                 if corrected != dm_text:
                     dm_text = corrected
                     yield emitter.emit("narration_replace", {"content": dm_text})

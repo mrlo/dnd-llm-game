@@ -347,7 +347,12 @@ def test_solo_level_one_threat_budget_limits_enemy_count(engine) -> None:
             companion_ids=[],
             lore_document_ids=[],
         )
-        assert balanced_enemy_keys(session, campaign.id or 0, ["goblin"] * 6) == ["goblin"]
+        assert balanced_enemy_keys(session, campaign.id or 0, ["goblin"] * 6) == ["goblin"] * 2
+        assert balanced_enemy_keys(session, campaign.id or 0, ["goblin"]) == ["goblin"]
+        assert balanced_enemy_keys(session, campaign.id or 0, ["ogre", "ogre"]) == ["bandit"]
+        encounter = start_encounter(session, campaign.id or 0, ["bandit"] * 3)
+        foes = [item for item in _combatants(session, encounter.id) if item.side == "enemy"]
+        assert [(item.max_hp, item.damage_formula) for item in foes] == [(5, "1d4")] * 2
 
 
 def test_encounter_preserves_named_npc_identity(engine) -> None:

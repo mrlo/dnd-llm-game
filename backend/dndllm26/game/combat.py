@@ -324,7 +324,11 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                         "label": definition["label"],
                         "target_type": target_type,
                         "requires_target": target_type in {"enemy", "ally"},
-                        "description": _action_description(definition),
+                        "description": _action_description(
+                            {**definition, "damage": protagonist.damage_formula}
+                            if action_id == "weapon_attack"
+                            else definition
+                        ),
                         "resource": resource_label,
                     }
                 )
@@ -366,6 +370,10 @@ def active_encounter(session: Session, campaign_id: int) -> Encounter | None:
     ).first()
 
 
+def _weapon_damage(modifier: int) -> str:
+    return f"1d8{modifier:+d}" if modifier else "1d8"
+
+
 def _fit_to_budget(
     session: Session,
     campaign_id: int,
@@ -392,6 +400,20 @@ def _fit_to_budget(
     if len(keys) == 1 and len(enemy_keys) > 1:
         names = [names[0].removesuffix(" 1")]
     return keys, names
+
+
+def hold_back_note(before: CombatAssessment, after: CombatAssessment) -> str:
+    """A sentence for narration that already introduced more enemies than will fight."""
+    count = len(after.enemy_keys)
+    if count >= len(before.enemy_keys):
+        return ""
+    named = [name for name in after.display_names if not name.startswith("Opponent")]
+    if len(named) == count:
+        who = " and ".join(named)
+    else:
+        who = "one opponent" if count == 1 else f"{count} opponents"
+    verb = "steps" if count == 1 else "step"
+    return f"Only {who} {verb} in to fight; the others hang back."
 
 
 def limit_to_budget(
@@ -455,7 +477,7 @@ def start_encounter(
                 dexterity_modifier=ability_modifier(character.dexterity),
                 attack_bonus=ability_modifier(getattr(character, primary))
                 + proficiency_bonus(character.level),
-                damage_formula="1d8+2",
+                damage_formula=_weapon_damage(ability_modifier(getattr(character, primary))),
                 save_dc=8
                 + proficiency_bonus(character.level)
                 + ability_modifier(getattr(character, primary)),
@@ -463,8 +485,16 @@ def start_encounter(
                 resources_json=character.resources_json,
             )
         )
+    minions = len(keys) == 2 and len(characters) == 1 and characters[0].level == 1
     for index, key in enumerate(keys, start=1):
         enemy = ENEMIES[key]
+        if minions:
+            enemy = {
+                **enemy,
+                "hp": max(3, enemy["hp"] // 2),
+                "damage": "1d4",
+                "attack": enemy["attack"] - 1,
+            }
         session.add(
             Combatant(
                 encounter_id=encounter.id,
@@ -541,7 +571,7 @@ def run_opening_turns(session: Session, encounter: Encounter) -> list[str]:
             continue
         attack = roll_formula(f"1d20{actor.attack_bonus:+d}")
         if attack.total >= _effective_defense(target):
-            damage = roll_formula(actor.damage_formula).total
+            damage = max(1, roll_formula(actor.damage_formula).total)
             target.current_hp = max(0, target.current_hp - damage)
             if target.side == "enemy":
                 target.defeated = target.current_hp == 0
@@ -863,6 +893,7 @@ def apply_combat_roll(session: Session, pending_roll_id: int, roll: DiceRoll) ->
                 _remove_condition(actor, "surging")
             if "marked" in _conditions(target):
                 damage_total += roll_formula("1d6").total
+            damage_total = max(1, damage_total)
             target.current_hp = max(0, target.current_hp - damage_total)
             _remove_condition(target, "sleeping")
             target.defeated = target.current_hp == 0
@@ -1127,6 +1158,9 @@ def balanced_enemy_keys(session: Session, campaign_id: int, enemy_keys: Sequence
     budget = max(1, sum(character.level for character in characters))
     limit = 2 if len(characters) == 1 else 4
     costs = {"ogre": 6}
+    weak = [key for key in enemy_keys if key in ENEMIES and key not in costs]
+    if len(characters) == 1 and budget == 1 and len(weak) >= 2:
+        return weak[:2]  # a lone novice can face a pair, weakened in start_encounter
     chosen: list[str] = []
     spent = 0
     for key in enemy_keys:
