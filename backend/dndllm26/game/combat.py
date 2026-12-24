@@ -9,6 +9,7 @@ from typing import Sequence
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from dndllm26.game.inventory import award_loot
 from dndllm26.game.lifecycle import playable_campaign
 from dndllm26.core.errors import ConflictError, NotFoundError, ValidationError
 from dndllm26.db.models import (
@@ -24,10 +25,12 @@ from dndllm26.db.models import (
     now_utc,
 )
 from dndllm26.game.catalog import (
-    CLASSES,
     COMBAT_ACTIONS,
     spend_item,
     ENEMIES,
+    ENEMY_KEYWORDS,
+    class_action_ids,
+    enemy_cost,
     ability_modifier,
     normalise_resources,
     proficiency_bonus,
@@ -86,7 +89,7 @@ _NPC_ATTACK_RE = re.compile(
 _TARGET_ROLE_RE = re.compile(
     r"\b(?:(?:closest|nearest|arena|city|armed|hostile|enemy)\s+)?"
     r"(guard|soldier|gladiator|knight|warrior|archer|mage|thug|raider|bandit|"
-    r"goblin|wolf|skeleton|cultist|ogre)(s)?\b",
+    r"goblin|wolf|skeleton|cultist|ogre|zombie|ghoul|orc|spider|bugbear|wight)(s)?\b",
     re.IGNORECASE,
 )
 
@@ -100,6 +103,10 @@ _SPELL_ATTACKS = frozenset(
         "scorching_ray",
         "vicious_mockery",
         "dissonant_whispers",
+        "inflict_wounds",
+        "spiritual_weapon",
+        "ray_of_frost",
+        "chromatic_orb",
     }
 )
 _CASTING_ABILITY = {"Cleric": "wisdom", "Wizard": "intelligence", "Bard": "charisma"}
@@ -135,8 +142,8 @@ def normalise_npc_identity(value: str) -> str:
 
 def _enemy_template(value: str) -> str:
     lower = value.casefold()
-    for key in ("goblin", "wolf", "skeleton", "cultist", "ogre", "bandit"):
-        if re.search(rf"\b{key}(?:s)?\b", lower):
+    for word, key in ENEMY_KEYWORDS:
+        if re.search(rf"\b{word}(?:s)?\b", lower):
             return key
     return "bandit"
 
@@ -292,8 +299,9 @@ def encounter_detail(session: Session, campaign_id: int) -> dict[str, object] | 
                     "dodge",
                     "flee",
                     "drink_potion",
+                    "drink_greater_potion",
                     "use_healers_kit",
-                    *CLASSES[character.character_class]["actions"],
+                    *class_action_ids(character.character_class, resources),
                 ]
             )
             for action_id in dict.fromkeys(action_ids):
@@ -543,9 +551,16 @@ def _declare_victory_if_no_enemies(
 ) -> bool:
     if any(item.side == "enemy" and not item.defeated for item in combatants):
         return False
+    if encounter.status == "victory":
+        return True
     encounter.status = "victory"
     events.append("The party wins the encounter.")
     _clear_encounter_conditions(session, encounter)
+    loot = award_loot(
+        session, encounter.campaign_id, [item for item in combatants if item.side == "enemy"]
+    )
+    if loot:
+        events.append(loot)
     return True
 
 
@@ -1241,7 +1256,7 @@ def _companion_heal(
     )
     slots = resources.get("spell_slots", {})
     for action_id in ("healing_word", "cure_wounds"):
-        if action_id not in CLASSES[character.character_class]["actions"]:
+        if action_id not in class_action_ids(character.character_class, resources):
             continue
         definition = COMBAT_ACTIONS[action_id]
         level = str(definition.get("spell_level", ""))
@@ -1263,8 +1278,7 @@ def balanced_enemy_keys(session: Session, campaign_id: int, enemy_keys: Sequence
     characters = session.exec(select(Character).where(Character.campaign_id == campaign_id)).all()
     budget = max(1, sum(character.level for character in characters))
     limit = 2 if len(characters) == 1 else 4
-    costs = {"ogre": 6}
-    weak = [key for key in enemy_keys if key in ENEMIES and key not in costs]
+    weak = [key for key in enemy_keys if key in ENEMIES and enemy_cost(key) == 1]
     if len(characters) == 1 and budget == 1 and len(weak) >= 2:
         return weak[:2]  # a lone novice can face a pair, weakened in start_encounter
     chosen: list[str] = []
@@ -1272,7 +1286,7 @@ def balanced_enemy_keys(session: Session, campaign_id: int, enemy_keys: Sequence
     for key in enemy_keys:
         if key not in ENEMIES or len(chosen) >= limit:
             continue
-        cost = costs.get(key, 1)
+        cost = enemy_cost(key)
         if spent + cost <= budget:
             chosen.append(key)
             spent += cost

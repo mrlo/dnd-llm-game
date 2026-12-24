@@ -109,3 +109,5 @@ class WorldUpdate:
     choices: tuple[str, ...]
     facts: tuple[str, ...] = ()
     npcs: tuple[str, ...] = ()
+    items_gained: tuple[str, ...] = ()
+    gold_gained: int = 0

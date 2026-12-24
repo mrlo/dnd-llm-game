@@ -116,7 +116,15 @@ export type CampaignDetail = {
   quests: Quest[];
   turn_page: TurnPage;
   last_roll: RollResult | null;
+  gold?: number;
+  shop?: Shop;
+  ability_choices?: AbilityChoice[];
 };
+
+export type ShopItem = { item: string; price: number; heal?: string | null };
+export type Shop = { open: boolean; stock: ShopItem[] };
+export type AbilityOption = { id: string; label: string; kind: string; spell_level?: number | null; min_level: number };
+export type AbilityChoice = { character_id: number; picks: number; learned: string[]; options: AbilityOption[] };
 
 export type CampaignOpening = {
   status: "needed" | "processing" | "failed" | "complete";

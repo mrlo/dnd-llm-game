@@ -29,6 +29,8 @@ from dndllm26.db.models import (
 from dndllm26.game.text import clean_choice_list
 from dndllm26.game.catalog import is_automatic_action, ABILITIES, build_hero_sheet
 from dndllm26.game.combat import encounter_detail
+from dndllm26.game.inventory import gold_of, merchant_nearby, shop_stock
+from dndllm26.game.progression import ability_choices
 from dndllm26.game.types import (
     CampaignContext,
     CharacterSnapshot,
@@ -507,6 +509,19 @@ def campaign_detail(
                 "milestone_reward": quest.milestone_reward,
             }
             for quest in quests
+        ],
+        "gold": gold_of(next((c for c in characters if c.role == "protagonist"), None)),
+        "shop": {
+            "open": merchant_nearby(
+                state.current_location,
+                state.scene_summary,
+                json.loads(state.npcs_json),
+                json.loads(state.facts_json),
+            ),
+            "stock": shop_stock(max((c.level for c in characters), default=1)),
+        },
+        "ability_choices": [
+            choice for character in characters if (choice := ability_choices(character))["picks"]
         ],
         "turn_page": {
             "has_more": has_more,

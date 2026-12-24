@@ -16,12 +16,43 @@ from dndllm26.db.models import (
     WorldState,
     now_utc,
 )
-from dndllm26.game.catalog import CLASSES, ability_modifier, normalise_resources, spend_item
+from dndllm26.game.catalog import (
+    CLASSES,
+    COMBAT_ACTIONS,
+    ability_modifier,
+    learnable_options,
+    normalise_resources,
+    picks_owed,
+    spend_item,
+)
 from dndllm26.game.dice import roll_formula
+from dndllm26.game.inventory import (
+    ITEMS,
+    POTIONS,
+    add_gold,
+    buy,
+    give_item,
+    merchant_nearby,
+    protagonist,
+)
 
 LEVEL_THRESHOLDS = {1: 0, 2: 1, 3: 2, 4: 4, 5: 6}
 # Class features that come back on a short rest; the rest recharge on a long rest.
-SHORT_REST_ACTIONS = frozenset({"second_wind", "action_surge"})
+SHORT_REST_ACTIONS = frozenset(
+    {
+        "second_wind",
+        "action_surge",
+        "power_strike",
+        "shield_bash",
+        "battle_cry",
+        "whirlwind",
+        "poisoned_dart",
+        "dirty_trick",
+        "smoke_bomb",
+        "assassinate",
+    }
+)
+QUEST_GOLD = 25
 
 
 def _require_idle(session: Session, campaign_id: int) -> None:
@@ -43,7 +74,9 @@ def _require_idle(session: Session, campaign_id: int) -> None:
 
 
 def _restore_short_rest_uses(character: Character, resources: dict) -> None:
-    fresh = normalise_resources(character.character_class, character.level, {})
+    fresh = normalise_resources(
+        character.character_class, character.level, {"learned": resources.get("learned", [])}
+    )
     uses = resources.setdefault("class_uses", {})
     for action_id, maximum in fresh.get("class_uses", {}).items():
         if action_id in SHORT_REST_ACTIONS:
@@ -68,7 +101,11 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
         )
         if kind == "long":
             character.current_hp = character.max_hp
-            refreshed = normalise_resources(character.character_class, character.level, {})
+            refreshed = normalise_resources(
+                character.character_class,
+                character.level,
+                {"learned": resources.get("learned", [])},
+            )
             refreshed.update(
                 {
                     "primary_ability": resources.get("primary_ability"),
@@ -78,8 +115,10 @@ def rest_party(session: Session, campaign_id: int, kind: str, hit_dice: int) -> 
                     "hit_dice": character.level,
                 }
             )
-            if "kit_uses" in resources:  # supplies are not replaced by sleeping
-                refreshed["kit_uses"] = resources["kit_uses"]
+            # Supplies, coin and chosen abilities are not replaced by sleeping.
+            for kept in ("kit_uses", "gold", "learned"):
+                if kept in resources:
+                    refreshed[kept] = resources[kept]
             resources = refreshed
             character.conditions_json = "[]"
             events.append(f"{character.name} completes a long rest.")
@@ -129,12 +168,12 @@ def use_item(session: Session, campaign_id: int, character_id: int, item: str) -
     inventory = json.loads(user.inventory_json)
     if item not in inventory:
         raise ConflictError(f"{user.name} has no {item}.")
-    if item == "healing potion":
+    if item in POTIONS:
         if user.current_hp >= user.max_hp:
             raise ConflictError(f"{user.name} is already at full health.")
-        healed = min(user.max_hp - user.current_hp, roll_formula("2d4+2").total)
+        healed = min(user.max_hp - user.current_hp, roll_formula(str(ITEMS[item]["heal"])).total)
         user.current_hp += healed
-        event = f"{user.name} drinks a healing potion and recovers {healed} HP."
+        event = f"{user.name} drinks a {item} and recovers {healed} HP."
     else:
         fallen = next((member for member in party if member.current_hp <= 0), None)
         hurt = fallen or next(
@@ -160,6 +199,85 @@ def use_item(session: Session, campaign_id: int, character_id: int, item: str) -
     session.add(campaign)
     session.commit()
     return [event]
+
+
+def ability_choices(character: Character) -> dict[str, object]:
+    resources = json.loads(character.resources_json)
+    learned = [a for a in resources.get("learned", []) if a in COMBAT_ACTIONS]
+    owed = picks_owed(character.character_class, character.level, learned)
+    return {
+        "character_id": character.id,
+        "picks": owed,
+        "learned": learned,
+        "options": [
+            {
+                "id": action_id,
+                "label": COMBAT_ACTIONS[action_id]["label"],
+                "kind": COMBAT_ACTIONS[action_id]["kind"],
+                "spell_level": COMBAT_ACTIONS[action_id].get("spell_level"),
+                "min_level": COMBAT_ACTIONS[action_id].get("min_level", 1),
+            }
+            for action_id in learnable_options(character.character_class, character.level, learned)
+        ]
+        if owed
+        else [],
+    }
+
+
+def learn_ability(session: Session, campaign_id: int, character_id: int, action_id: str) -> str:
+    campaign = playable_campaign(session, campaign_id)
+    _require_idle(session, campaign_id)
+    character = session.get(Character, character_id)
+    if not character or character.campaign_id != campaign_id:
+        raise NotFoundError("Character not found.")
+    resources = normalise_resources(
+        character.character_class, character.level, json.loads(character.resources_json)
+    )
+    learned = [a for a in resources.get("learned", []) if a in COMBAT_ACTIONS]
+    if not picks_owed(character.character_class, character.level, learned):
+        raise ConflictError(f"{character.name} has no ability to choose right now.")
+    if action_id not in learnable_options(character.character_class, character.level, learned):
+        raise ConflictError("That ability is not available to choose.")
+    resources["learned"] = [*learned, action_id]
+    resources = normalise_resources(character.character_class, character.level, resources)
+    character.resources_json = json.dumps(resources)
+    label = COMBAT_ACTIONS[action_id]["label"]
+    event = f"{character.name} learns {label}."
+    session.add(character)
+    session.add(Turn(campaign_id=campaign_id, speaker="System", content=event))
+    campaign.updated_at = now_utc()
+    session.add(campaign)
+    session.commit()
+    return event
+
+
+def buy_item(session: Session, campaign_id: int, item: str) -> str:
+    """Buy from a merchant in the current scene with the party's gold."""
+    campaign = playable_campaign(session, campaign_id)
+    _require_idle(session, campaign_id)
+    if session.exec(
+        select(Encounter.id)
+        .where(Encounter.campaign_id == campaign_id)
+        .where(Encounter.status == "active")
+    ).first():
+        raise ConflictError("Nobody is selling in the middle of a fight.")
+    world = session.exec(select(WorldState).where(WorldState.campaign_id == campaign_id)).first()
+    if not world or not merchant_nearby(
+        world.current_location,
+        world.scene_summary,
+        json.loads(world.npcs_json),
+        json.loads(world.facts_json),
+    ):
+        raise ConflictError("There is no merchant nearby.")
+    leader = protagonist(session, campaign_id)
+    if not leader:
+        raise NotFoundError("Protagonist not found.")
+    event = buy(session, leader, item)
+    session.add(Turn(campaign_id=campaign_id, speaker="System", content=event))
+    campaign.updated_at = now_utc()
+    session.add(campaign)
+    session.commit()
+    return event
 
 
 def _next_quest(session: Session, campaign_id: int, milestone_points: int) -> Quest | None:
@@ -228,6 +346,15 @@ def complete_quest(session: Session, campaign_id: int, quest_id: int) -> dict[st
                 primary = str(resources.get("primary_ability", "strength"))
                 setattr(character, primary, min(20, int(getattr(character, primary)) + 2))
         resources = normalise_resources(character.character_class, character.level, resources)
+        if character.role == "companion":  # companions choose for themselves
+            learned = [a for a in resources.get("learned", []) if a in COMBAT_ACTIONS]
+            while picks_owed(character.character_class, character.level, learned):
+                options = learnable_options(character.character_class, character.level, learned)
+                if not options:
+                    break
+                learned.append(options[0])
+            resources["learned"] = learned
+            resources = normalise_resources(character.character_class, character.level, resources)
         resources["class_actions"] = CLASSES[character.character_class]["actions"]
         character.resources_json = json.dumps(resources)
         session.add(character)
@@ -238,6 +365,15 @@ def complete_quest(session: Session, campaign_id: int, quest_id: int) -> dict[st
     session.add(campaign)
     follow_up = _next_quest(session, campaign_id, campaign.milestone_points)
     notes = f"Quest completed: {quest.title}. Milestone total: {campaign.milestone_points}."
+    leader = protagonist(session, campaign_id)
+    if leader and quest.milestone_reward:
+        gold = QUEST_GOLD * quest.milestone_reward
+        add_gold(leader, gold)
+        reward = f"{gold} gold"
+        if give_item(leader, "healing potion"):
+            reward += " and a healing potion"
+        session.add(leader)
+        notes += f" Reward: {reward}."
     if follow_up:
         session.add(follow_up)
         notes += f" New quest: {follow_up.title}."

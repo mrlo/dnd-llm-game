@@ -173,6 +173,18 @@ export default function App() {
     finally { setCreatingCampaign(false); }
   }
 
+  async function restoreCampaignFile(file: File) {
+    try {
+      const data: unknown = JSON.parse(await file.text());
+      const campaign = await postJson<Campaign>("/campaigns/restore", data);
+      await refreshCampaigns();
+      setActiveId(campaign.id);
+      setNotice("Backup restored as a new campaign.");
+    } catch (error) {
+      setGlobalError(error instanceof SyntaxError ? "That file is not a campaign backup." : errorMessage(error));
+    }
+  }
+
   async function createHero(payload: HeroPayload) {
     try { await postJson<Hero>("/heroes", payload); await refreshMetadata(); setNotice("Hero added to your library."); }
     catch (error) { setGlobalError(errorMessage(error)); throw error; }
@@ -231,13 +243,13 @@ export default function App() {
       <main className={railCollapsed ? "workspace rail-collapsed" : "workspace"}>
         <CampaignSidebar campaigns={campaigns} activeId={activeId} collapsed={railCollapsed}
           onSelect={(id) => { setActiveId(id); setDrawer(null); }} onCreate={() => setShowCampaignDialog(true)}
-          onToggleCollapsed={toggleRail} onRestore={(id) => void updateCampaign(id, { archived: false })} />
+          onToggleCollapsed={toggleRail} onImport={(file) => void restoreCampaignFile(file)} onRestore={(id) => void updateCampaign(id, { archived: false })} />
         <PlayScreen detail={play.detail?.campaign.id === activeId ? play.detail : null} state={initializing && !activeId ? { ...play.state, phase: "loading", statusMessage: "Loading your adventures..." } : play.state} onSetAction={play.setAction}
           onSubmitAction={play.submitAction} onSubmitCombatAction={play.submitCombatAction}
           onResolvePendingRoll={play.resolvePendingRoll} hidePrompt={play.hidePrompt} onRetry={play.retry} onCancel={play.cancel}
           onGenerateOpening={() => play.generateOpening()}
           onClearError={() => play.dispatch({ type: "clear_error" })} onLoadOlderTurns={play.loadOlderTurns}
-          onRest={play.rest} onUseItem={play.useItem} onCompleteQuest={play.completeQuest} onCreateCampaign={() => setShowCampaignDialog(true)}
+          onRest={play.rest} onUseItem={play.useItem} onBuyItem={play.buyItem} onLearnAbility={play.learnAbility} onCompleteQuest={play.completeQuest} onCreateCampaign={() => setShowCampaignDialog(true)}
           onOpenParty={() => setDrawer("party")} onOpenJournal={() => setDrawer("journal")}
           utilityDrawer={drawer === "party" || drawer === "journal" ? drawer : null}
           onCloseUtilityDrawer={() => setDrawer(null)} mutationPending={play.mutationPending}
@@ -255,7 +267,7 @@ export default function App() {
       {drawer === "campaigns" && <Drawer title="Campaigns" eyebrow="Adventure Library" side="left" onClose={() => setDrawer(null)}>
         <CampaignSidebar campaigns={campaigns} activeId={activeId} collapsed={false}
           onSelect={(id) => { setActiveId(id); setDrawer(null); }} onCreate={() => { setDrawer(null); setShowCampaignDialog(true); }}
-          onToggleCollapsed={() => undefined} onRestore={(id) => void updateCampaign(id, { archived: false })} />
+          onToggleCollapsed={() => undefined} onImport={(file) => void restoreCampaignFile(file)} onRestore={(id) => void updateCampaign(id, { archived: false })} />
       </Drawer>}
       {drawer === "library" && <Drawer title="Library" onClose={() => setDrawer(null)}>
         <div className="library-actions">

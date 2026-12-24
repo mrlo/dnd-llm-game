@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
+from dndllm26.game.catalog import ENEMY_KEYS
 from dndllm26.game.dice import normalize_formula
 from dndllm26.game.text import clean_choice_list, clean_choice_value, clean_roll_text
 
@@ -33,9 +34,7 @@ class RollDecisionOutput(BaseModel):
     skill: str | None = None
     dc: StrictInt = Field(default=10, ge=5, le=25)
     reason: str = ""
-    encounter_enemies: list[Literal["bandit", "goblin", "wolf", "skeleton", "cultist", "ogre"]] = (
-        Field(default_factory=list, max_length=6)
-    )
+    encounter_enemies: list[Literal[*ENEMY_KEYS]] = Field(default_factory=list, max_length=6)
     encounter_names: list[str] = Field(default_factory=list, max_length=6)
     action_summary: str = ""
     lore_query: str = ""
@@ -93,6 +92,10 @@ class WorldUpdateOutput(BaseModel):
     resolved_facts: list[str] = Field(default_factory=list, max_length=20)
     location_changed: StrictBool = False
     objective_changed: StrictBool = False
+    items_gained: list[Literal["healing potion", "healer's kit"]] = Field(
+        default_factory=list, max_length=2
+    )
+    gold_gained: StrictInt = Field(default=0, ge=0, le=500)
 
     @field_validator("location")
     @classmethod

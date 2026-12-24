@@ -138,7 +138,15 @@ class CombatAction(BaseModel):
 
 class UseItemRequest(BaseModel):
     character_id: int
-    item: Literal["healing potion", "healer's kit"]
+    item: Literal["healing potion", "greater healing potion", "healer's kit"]
+
+
+class BuyItemRequest(BaseModel):
+    item: Literal["healing potion", "greater healing potion", "healer's kit"]
+
+
+class LearnAbilityRequest(BaseModel):
+    action_id: str = Field(min_length=1, max_length=40)
 
 
 class RestRequest(BaseModel):
@@ -295,6 +303,9 @@ class CampaignDetailOut(BaseModel):
     quests: list[dict[str, object]]
     turn_page: TurnPageOut
     last_roll: DiceRollOut | None
+    gold: int = 0
+    shop: dict[str, object] = Field(default_factory=dict)
+    ability_choices: list[dict[str, object]] = Field(default_factory=list)
 
 
 class LoreDocumentOut(ORMModel):

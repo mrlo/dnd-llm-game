@@ -1,4 +1,5 @@
-import { ArchiveRestore, ChevronLeft, ChevronRight, Plus, ScrollText } from "lucide-react";
+import { useRef } from "react";
+import { ArchiveRestore, ChevronLeft, ChevronRight, FileUp, Plus, ScrollText } from "lucide-react";
 import type { Campaign } from "../../types";
 
 export function CampaignSidebar({
@@ -8,7 +9,8 @@ export function CampaignSidebar({
   onSelect,
   onCreate,
   onToggleCollapsed,
-  onRestore
+  onRestore,
+  onImport
 }: {
   campaigns: Campaign[];
   activeId: number | null;
@@ -17,7 +19,9 @@ export function CampaignSidebar({
   onCreate: () => void;
   onToggleCollapsed: () => void;
   onRestore: (id: number) => void;
+  onImport?: (file: File) => void;
 }) {
+  const fileInput = useRef<HTMLInputElement>(null);
   const active = campaigns.filter((campaign) => !campaign.archived_at);
   const archived = campaigns.filter((campaign) => campaign.archived_at);
   return (
@@ -33,6 +37,20 @@ export function CampaignSidebar({
         <Plus size={17} aria-hidden="true" />
         <span>New Campaign</span>
       </button>
+      {onImport && (
+        <>
+          <input ref={fileInput} type="file" accept="application/json,.json" hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) onImport(file);
+            }} />
+          <button type="button" className="secondary new-campaign" onClick={() => fileInput.current?.click()}>
+            <FileUp size={17} aria-hidden="true" />
+            <span>Restore from backup</span>
+          </button>
+        </>
+      )}
       <div className="campaign-list">
         {active.length === 0 && <p className="hint">No active campaigns yet.</p>}
         {active.map((campaign) => (

@@ -118,6 +118,7 @@ SKILL_ABILITIES = {
 }
 
 ENEMIES: dict[str, dict[str, Any]] = {
+    # "cost" is the threat budget a foe uses; a party's budget is the sum of its levels.
     "bandit": {
         "name": "Bandit",
         "hp": 11,
@@ -144,8 +145,150 @@ ENEMIES: dict[str, dict[str, Any]] = {
         "damage": "1d6+1",
         "lane": "front",
     },
-    "ogre": {"name": "Ogre", "hp": 59, "ac": 11, "attack": 6, "damage": "2d8+4", "lane": "front"},
+    "giant_rat": {
+        "name": "Giant Rat",
+        "hp": 7,
+        "ac": 12,
+        "attack": 4,
+        "damage": "1d4+2",
+        "lane": "front",
+    },
+    "guard": {"name": "Guard", "hp": 11, "ac": 16, "attack": 3, "damage": "1d6+1", "lane": "front"},
+    "archer": {
+        "name": "Archer",
+        "hp": 13,
+        "ac": 13,
+        "attack": 4,
+        "damage": "1d6+2",
+        "lane": "back",
+    },
+    "zombie": {
+        "name": "Zombie",
+        "hp": 22,
+        "ac": 8,
+        "attack": 3,
+        "damage": "1d6+2",
+        "lane": "front",
+        "cost": 2,
+    },
+    "orc": {
+        "name": "Orc",
+        "hp": 15,
+        "ac": 13,
+        "attack": 5,
+        "damage": "1d12+3",
+        "lane": "front",
+        "cost": 2,
+    },
+    "giant_spider": {
+        "name": "Giant Spider",
+        "hp": 26,
+        "ac": 14,
+        "attack": 5,
+        "damage": "1d8+3",
+        "lane": "front",
+        "cost": 2,
+    },
+    "cult_fanatic": {
+        "name": "Cult Fanatic",
+        "hp": 22,
+        "ac": 13,
+        "attack": 4,
+        "damage": "1d8+2",
+        "lane": "back",
+        "cost": 2,
+    },
+    "thug": {
+        "name": "Thug",
+        "hp": 32,
+        "ac": 11,
+        "attack": 4,
+        "damage": "1d8+3",
+        "lane": "front",
+        "cost": 3,
+    },
+    "ghoul": {
+        "name": "Ghoul",
+        "hp": 22,
+        "ac": 12,
+        "attack": 4,
+        "damage": "2d4+2",
+        "lane": "front",
+        "cost": 3,
+    },
+    "bugbear": {
+        "name": "Bugbear",
+        "hp": 27,
+        "ac": 16,
+        "attack": 4,
+        "damage": "2d8+2",
+        "lane": "front",
+        "cost": 3,
+    },
+    "dire_wolf": {
+        "name": "Dire Wolf",
+        "hp": 37,
+        "ac": 14,
+        "attack": 5,
+        "damage": "2d6+3",
+        "lane": "front",
+        "cost": 3,
+    },
+    "wight": {
+        "name": "Wight",
+        "hp": 45,
+        "ac": 14,
+        "attack": 4,
+        "damage": "1d8+2",
+        "lane": "front",
+        "cost": 5,
+    },
+    "ogre": {
+        "name": "Ogre",
+        "hp": 59,
+        "ac": 11,
+        "attack": 6,
+        "damage": "2d8+4",
+        "lane": "front",
+        "cost": 6,
+    },
 }
+ENEMY_KEYS = tuple(ENEMIES)
+
+
+def enemy_cost(key: str) -> int:
+    return int(ENEMIES[key].get("cost", 1))
+
+
+# Words in a narrated foe's name that pick its stat block; the longer phrases come first.
+ENEMY_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("dire wolf", "dire_wolf"),
+    ("giant rat", "giant_rat"),
+    ("giant spider", "giant_spider"),
+    ("cult fanatic", "cult_fanatic"),
+    ("goblin", "goblin"),
+    ("wolf", "wolf"),
+    ("wolves", "wolf"),
+    ("skeleton", "skeleton"),
+    ("cultist", "cultist"),
+    ("fanatic", "cult_fanatic"),
+    ("ogre", "ogre"),
+    ("rat", "giant_rat"),
+    ("spider", "giant_spider"),
+    ("zombie", "zombie"),
+    ("ghoul", "ghoul"),
+    ("wight", "wight"),
+    ("bugbear", "bugbear"),
+    ("orc", "orc"),
+    ("thug", "thug"),
+    ("brute", "thug"),
+    ("archer", "archer"),
+    ("scout", "archer"),
+    ("guard", "guard"),
+    ("watchman", "guard"),
+    ("soldier", "guard"),
+    ("bandit", "bandit"),
+)
 
 # Engine-owned action definitions. The model may describe these effects but never changes them.
 COMBAT_ACTIONS: dict[str, dict[str, Any]] = {
@@ -368,8 +511,242 @@ COMBAT_ACTIONS: dict[str, dict[str, Any]] = {
         "min_level": 3,
         "range": "any",
     },
+    "drink_greater_potion": {
+        "label": "Drink greater healing potion",
+        "kind": "heal",
+        "target": "self",
+        "effect": "4d4+4",
+        "item": "greater healing potion",
+    },
+    # Optional abilities a hero picks as they level up (see LEARNABLE below).
+    "power_strike": {
+        "label": "Power Strike",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "3d8",
+        "uses": 2,
+    },
+    "shield_bash": {
+        "label": "Shield Bash",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "1d6",
+        "condition": "hindered",
+        "uses": 2,
+    },
+    "battle_cry": {
+        "label": "Battle Cry",
+        "kind": "condition",
+        "target": "party",
+        "condition": "blessed",
+        "uses": 1,
+        "min_level": 2,
+    },
+    "whirlwind": {
+        "label": "Whirlwind",
+        "kind": "area_damage",
+        "target": "enemy",
+        "damage": "3d6",
+        "uses": 1,
+        "min_level": 3,
+    },
+    "poisoned_dart": {
+        "label": "Poisoned Dart",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "2d6",
+        "range": "any",
+        "uses": 3,
+    },
+    "dirty_trick": {
+        "label": "Dirty Trick",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "exposed",
+        "uses": 3,
+    },
+    "smoke_bomb": {
+        "label": "Smoke Bomb",
+        "kind": "condition",
+        "target": "self",
+        "condition": "shielded",
+        "uses": 2,
+        "min_level": 2,
+    },
+    "assassinate": {
+        "label": "Assassinate",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "6d6",
+        "uses": 1,
+        "min_level": 4,
+    },
+    "inflict_wounds": {
+        "label": "Inflict Wounds",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "3d10",
+        "spell_level": 1,
+    },
+    "command": {
+        "label": "Command",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "hindered",
+        "spell_level": 1,
+        "range": "any",
+    },
+    "spiritual_weapon": {
+        "label": "Spiritual Weapon",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "2d8+3",
+        "spell_level": 2,
+        "min_level": 3,
+        "range": "any",
+    },
+    "prayer_of_healing": {
+        "label": "Prayer of Healing",
+        "kind": "heal",
+        "target": "ally",
+        "effect": "2d8+3",
+        "spell_level": 2,
+        "min_level": 3,
+        "range": "any",
+    },
+    "hold_person": {
+        "label": "Hold Person",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "restrained",
+        "spell_level": 2,
+        "min_level": 3,
+        "range": "any",
+    },
+    "ray_of_frost": {
+        "label": "Ray of Frost",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "1d8",
+        "condition": "hindered",
+        "range": "any",
+    },
+    "thunderwave": {
+        "label": "Thunderwave",
+        "kind": "area_damage",
+        "target": "enemy",
+        "damage": "2d8",
+        "spell_level": 1,
+    },
+    "chromatic_orb": {
+        "label": "Chromatic Orb",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "3d8",
+        "spell_level": 1,
+        "range": "any",
+    },
+    "lightning_bolt": {
+        "label": "Lightning Bolt",
+        "kind": "area_damage",
+        "target": "enemy",
+        "damage": "8d6",
+        "spell_level": 3,
+        "min_level": 5,
+        "range": "any",
+    },
+    "hideous_laughter": {
+        "label": "Hideous Laughter",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "restrained",
+        "spell_level": 1,
+        "range": "any",
+    },
+    "hypnotic_pattern": {
+        "label": "Hypnotic Pattern",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "sleeping",
+        "spell_level": 3,
+        "min_level": 5,
+        "range": "any",
+    },
+    "ensnaring_strike": {
+        "label": "Ensnaring Strike",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "1d8+2",
+        "condition": "restrained",
+        "spell_level": 1,
+        "min_level": 2,
+    },
+    "entangle": {
+        "label": "Entangle",
+        "kind": "condition",
+        "target": "enemy",
+        "condition": "restrained",
+        "spell_level": 1,
+        "min_level": 2,
+        "range": "any",
+    },
+    "lightning_arrow": {
+        "label": "Lightning Arrow",
+        "kind": "attack",
+        "target": "enemy",
+        "damage": "4d8",
+        "spell_level": 2,
+        "min_level": 5,
+        "range": "any",
+    },
+    "barkskin": {
+        "label": "Barkskin",
+        "kind": "condition",
+        "target": "self",
+        "condition": "shielded",
+        "spell_level": 1,
+        "min_level": 2,
+    },
     "death_save": {"label": "Death Save", "kind": "death_save", "target": "self"},
 }
+
+
+# Abilities a hero chooses from as they level up: one pick for every level gained after the first.
+# Core class abilities (CLASSES[...]["actions"]) come automatically; these are in addition.
+LEARNABLE: dict[str, tuple[str, ...]] = {
+    "Fighter": ("power_strike", "shield_bash", "battle_cry", "whirlwind"),
+    "Rogue": ("poisoned_dart", "dirty_trick", "smoke_bomb", "assassinate"),
+    "Cleric": (
+        "inflict_wounds",
+        "command",
+        "spiritual_weapon",
+        "prayer_of_healing",
+        "hold_person",
+    ),
+    "Wizard": ("ray_of_frost", "thunderwave", "chromatic_orb", "hold_person", "lightning_bolt"),
+    "Bard": ("cure_wounds", "thunderwave", "hideous_laughter", "hold_person", "hypnotic_pattern"),
+    "Ranger": ("ensnaring_strike", "entangle", "barkskin", "lightning_arrow"),
+}
+
+
+def picks_owed(character_class: str, level: int, learned: list[str]) -> int:
+    return max(0, level - 1 - len([a for a in learned if a in LEARNABLE.get(character_class, ())]))
+
+
+def learnable_options(character_class: str, level: int, learned: list[str]) -> list[str]:
+    """Abilities this hero could pick right now."""
+    known = set(CLASSES[character_class]["actions"]) | set(learned)
+    return [
+        action_id
+        for action_id in LEARNABLE.get(character_class, ())
+        if action_id not in known and int(COMBAT_ACTIONS[action_id].get("min_level", 1)) <= level
+    ]
+
+
+def class_action_ids(character_class: str, resources: dict[str, Any]) -> list[str]:
+    """Every combat ability the hero has: class features plus chosen ones."""
+    learned = [a for a in resources.get("learned", []) if a in COMBAT_ACTIONS]
+    return [*CLASSES[character_class]["actions"], *learned]
 
 
 def spell_slots(character_class: str, level: int) -> dict[str, int]:
@@ -390,7 +767,7 @@ def normalise_resources(character_class: str, level: int, stored: dict[str, Any]
         key: max(0, min(int(slots.get(key, value)), value)) for key, value in maximum_slots.items()
     }
     resources.setdefault("class_uses", {})
-    for action_id in CLASSES[character_class]["actions"]:
+    for action_id in class_action_ids(character_class, resources):
         uses = COMBAT_ACTIONS.get(action_id, {}).get("uses")
         if uses:
             resources["class_uses"].setdefault(action_id, uses)

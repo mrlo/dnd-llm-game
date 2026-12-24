@@ -159,4 +159,11 @@ async def analyse_world_update(
             _remove_resolved(current.facts, extracted.resolved_facts), extracted.facts
         ),
         npcs=_merge_npcs(current.npcs, extracted.npcs, party_names),
+        # The engine already paid out a won fight, and an opening grants nothing.
+        items_gained=()
+        if bootstrap or combat_outcome or authoritative_events
+        else tuple(extracted.items_gained),
+        gold_gained=0
+        if bootstrap or combat_outcome or authoritative_events
+        else int(extracted.gold_gained),
     )

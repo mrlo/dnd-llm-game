@@ -424,3 +424,27 @@ def test_item_use_over_the_api(settings) -> None:
             json={"character_id": hero["id"], "item": "healing potion"},
         )
         assert response.status_code == 409  # already at full health
+
+
+def test_shop_abilities_and_restore_over_the_api(settings) -> None:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        campaign_id = _campaign(client)
+        _finish_opening(app, campaign_id)
+        base = f"/api/campaigns/{campaign_id}"
+        detail = client.get(base).json()
+        assert detail["gold"] == 0 and detail["shop"]["open"] is False
+        assert detail["shop"]["stock"] and detail["ability_choices"] == []
+        assert client.post(f"{base}/shop/buy", json={"item": "healing potion"}).status_code == 409
+        hero = detail["characters"][0]
+        assert (
+            client.post(
+                f"{base}/characters/{hero['id']}/abilities", json={"action_id": "power_strike"}
+            ).status_code
+            == 409
+        )
+        backup = client.get(f"{base}/export")
+        restored = client.post("/api/campaigns/restore", json=backup.json())
+        assert restored.status_code == 201
+        assert restored.json()["title"].endswith("(restored)")
+        assert client.post("/api/campaigns/restore", json={"schema_version": 7}).status_code == 422

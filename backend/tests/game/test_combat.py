@@ -273,7 +273,7 @@ def test_committed_hostility_does_not_depend_on_model_candidates() -> None:
     )
     assessment = assess_combat("Engage the soldier", known_npcs=known)
     assert assessment.starts
-    assert assessment.enemy_keys == ("bandit",)
+    assert assessment.enemy_keys == ("guard",)
     assert assessment.display_names == ("Soldier",)
     assert assessment.trigger == "player_commitment"
 
@@ -281,7 +281,7 @@ def test_committed_hostility_does_not_depend_on_model_candidates() -> None:
 def test_explicit_role_target_becomes_display_identity_without_npc_memory() -> None:
     assessment = assess_combat("Attack the closest guard")
     assert assessment.starts
-    assert assessment.enemy_keys == ("bandit",)
+    assert assessment.enemy_keys == ("guard",)
     assert assessment.display_names == ("Guard",)
 
 

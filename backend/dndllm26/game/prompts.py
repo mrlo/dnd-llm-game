@@ -452,6 +452,10 @@ stays hidden, and a trail already picked up stays picked up, until something new
 Waiting and staying still need no roll. When in doubt, require no roll. Choose a plausible ability, optional
 skill and DC from 5-25; the engine calculates the formula from the protagonist's sheet. If
 hostilities begin, use encounter_enemies only as statistics templates and set requires_roll false.
+Pick the template closest to each foe: weak ones are bandit, goblin, wolf, skeleton, cultist,
+giant_rat, guard and archer; tougher ones are zombie, orc, giant_spider, cult_fanatic, thug, ghoul,
+bugbear and dire_wolf; wight and ogre are rare boss-level foes. The engine trims the fight to what
+the party can survive, so choose by fiction, not by difficulty.
 Put each exact established target identity in the matching encounter_names item; never rename a
 named NPC to the template name. Otherwise return empty encounter arrays. Provide a compact
 action_summary and a self-contained lore_query using the action's subject and current situation.
@@ -521,6 +525,9 @@ or creative option when plausible. Do not repeat the completed action, ask for d
 outcomes, return placeholders, or treat atmosphere as a durable fact. Never return a party character
 as an NPC. Suggested actions address the protagonist as the player and must never suggest speaking,
 signaling, approaching, or otherwise interacting with the protagonist as a separate person.
+Set items_gained (only "healing potion" or "healer's kit") and gold_gained (whole coins) only when
+the narration says the protagonist actually takes or is handed that item or money in this scene;
+never for things merely seen, offered, promised or sold. Leave them empty or zero otherwise.
 """.strip()
     if combat_outcome:
         user += (

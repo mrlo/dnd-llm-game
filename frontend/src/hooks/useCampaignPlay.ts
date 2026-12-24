@@ -445,6 +445,28 @@ export function useCampaignPlay(
     }
   }, [campaignId, mutationPending, onOperationSettled, refreshDetail, state.pendingRoll, state.retry, state.streaming]);
 
+  const mutate = useCallback(async (key: string, path: string, body: unknown) => {
+    if (!campaignId || mutationPending || state.streaming || state.pendingRoll || state.retry) return;
+    setMutationPending(key);
+    try {
+      await postJson(`/campaigns/${campaignId}${path}`, body);
+      await refreshDetail(campaignId);
+      await onOperationSettled?.();
+    } catch (error: unknown) {
+      try { await refreshDetail(campaignId); } catch { /* Preserve the mutation error. */ }
+      dispatch({ type: "operation_error", message: errorMessage(error), retryable: false });
+    } finally {
+      setMutationPending(null);
+    }
+  }, [campaignId, mutationPending, onOperationSettled, refreshDetail, state.pendingRoll, state.retry, state.streaming]);
+
+  const buyItem = useCallback((item: string) => mutate(`buy-${item}`, "/shop/buy", { item }), [mutate]);
+  const learnAbility = useCallback(
+    (characterId: number, actionId: string) =>
+      mutate(`learn-${characterId}`, `/characters/${characterId}/abilities`, { action_id: actionId }),
+    [mutate]
+  );
+
   const completeQuest = useCallback(async (questId: number) => {
     if (!campaignId || mutationPending || state.streaming || state.pendingRoll || state.retry) return;
     setMutationPending(`quest-${questId}`);
@@ -476,6 +498,8 @@ export function useCampaignPlay(
     loadOlderTurns,
     rest,
     useItem,
+    buyItem,
+    learnAbility,
     completeQuest,
     generateOpening
   };

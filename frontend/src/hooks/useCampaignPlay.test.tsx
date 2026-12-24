@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-import { ApiError, getJson, streamRequest } from "../lib/api";
+import { ApiError, getJson, postJson, streamRequest } from "../lib/api";
 import type { CampaignDetail, TypedStreamEvent } from "../types";
 import { useCampaignPlay } from "./useCampaignPlay";
 
@@ -139,5 +139,16 @@ describe("useCampaignPlay", () => {
     const { result } = await ready();
     await act(() => result.current.loadOlderTurns());
     expect(result.current.detail?.turns.map((item) => item.id)).toEqual([1, 2]);
+  });
+
+  test("buying and learning post to the shop and ability routes", async () => {
+    vi.mocked(postJson).mockReset().mockResolvedValue({});
+    const { result } = await ready();
+    await act(() => result.current.buyItem("healing potion"));
+    await act(() => result.current.learnAbility(7, "thunderwave"));
+    expect(vi.mocked(postJson).mock.calls).toEqual([
+      ["/campaigns/1/shop/buy", { item: "healing potion" }],
+      ["/campaigns/1/characters/7/abilities", { action_id: "thunderwave" }]
+    ]);
   });
 });

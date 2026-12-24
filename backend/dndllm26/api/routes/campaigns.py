@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from fastapi import APIRouter, Depends, Query, Response
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, Query, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlmodel import Session, select
@@ -12,7 +14,9 @@ from dndllm26.api.schemas import (
     CampaignDetailOut,
     CampaignOut,
     CampaignSummaryOut,
+    BuyItemRequest,
     CampaignUpdate,
+    LearnAbilityRequest,
     RestRequest,
     UseItemRequest,
 )
@@ -31,12 +35,19 @@ from dndllm26.db.models import (
     now_utc,
 )
 from dndllm26.core.errors import NotFoundError
+from dndllm26.game.backup import restore_campaign
 from dndllm26.game.campaigns import (
     campaign_detail,
     create_campaign,
     list_campaigns,
 )
-from dndllm26.game.progression import complete_quest, rest_party, use_item
+from dndllm26.game.progression import (
+    buy_item,
+    complete_quest,
+    learn_ability,
+    rest_party,
+    use_item,
+)
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
@@ -163,6 +174,15 @@ def export_campaign(
     )
 
 
+@router.post("/restore", response_model=CampaignOut, status_code=201)
+def restore(
+    payload: dict[str, Any] = Body(...),
+    session: Session = Depends(get_session),
+) -> CampaignOut:
+    """Create a new campaign from a file saved with the export route."""
+    return CampaignOut.model_validate(restore_campaign(session, payload))
+
+
 @router.post("", response_model=CampaignOut, status_code=201)
 async def create(
     payload: CampaignCreate,
@@ -222,6 +242,25 @@ def use(
     session: Session = Depends(get_session),
 ) -> dict[str, object]:
     return {"events": use_item(session, campaign_id, payload.character_id, payload.item)}
+
+
+@router.post("/{campaign_id}/shop/buy")
+def buy(
+    campaign_id: int,
+    payload: BuyItemRequest,
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    return {"events": [buy_item(session, campaign_id, payload.item)]}
+
+
+@router.post("/{campaign_id}/characters/{character_id}/abilities")
+def learn(
+    campaign_id: int,
+    character_id: int,
+    payload: LearnAbilityRequest,
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    return {"events": [learn_ability(session, campaign_id, character_id, payload.action_id)]}
 
 
 @router.post("/{campaign_id}/quests/{quest_id}/complete")

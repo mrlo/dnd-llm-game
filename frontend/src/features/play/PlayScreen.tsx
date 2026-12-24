@@ -20,7 +20,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Dialog } from "../../components/Dialog";
 import { Drawer } from "../../components/Drawer";
-import type { CampaignDetail, Character, Encounter, PendingRoll, Turn } from "../../types";
+import type { AbilityChoice, CampaignDetail, Character, Encounter, PendingRoll, Shop, Turn } from "../../types";
 import type { PlayState } from "./state";
 
 export function PlayScreen({
@@ -38,6 +38,8 @@ export function PlayScreen({
   onLoadOlderTurns,
   onRest,
   onUseItem,
+  onBuyItem,
+  onLearnAbility,
   onCompleteQuest,
   onCreateCampaign,
   onOpenParty,
@@ -64,6 +66,8 @@ export function PlayScreen({
   onRest: (kind: "short" | "long", hitDice?: number) => Promise<void>;
   onCompleteQuest: (questId: number) => Promise<void>;
   onUseItem?: (characterId: number, item: string) => Promise<void>;
+  onBuyItem?: (item: string) => Promise<void>;
+  onLearnAbility?: (characterId: number, actionId: string) => Promise<void>;
   onCreateCampaign: () => void;
   onOpenParty: () => void;
   onOpenJournal: () => void;
@@ -192,6 +196,8 @@ export function PlayScreen({
       </div>
       {utilityDrawer === "party" && <Drawer title="Party" eyebrow="Character Sheets" onClose={onCloseUtilityDrawer}>
         <PartyPanel characters={detail.characters} onUseItem={onUseItem}
+          gold={detail.gold ?? 0} shop={detail.shop} abilityChoices={detail.ability_choices ?? []}
+          onBuyItem={onBuyItem} onLearnAbility={onLearnAbility}
           itemsBlocked={Boolean(activeEncounter) || Boolean(mutationPending) || state.streaming
             || Boolean(state.pendingRoll) || Boolean(state.retry)} />
       </Drawer>}
@@ -424,10 +430,16 @@ function RollPrompt({
   );
 }
 
-function PartyPanel({ characters, onUseItem, itemsBlocked = false }: {
+function PartyPanel({ characters, onUseItem, itemsBlocked = false, gold = 0, shop, abilityChoices = [],
+  onBuyItem, onLearnAbility }: {
   characters: Character[];
   onUseItem?: (characterId: number, item: string) => Promise<void>;
   itemsBlocked?: boolean;
+  gold?: number;
+  shop?: Shop;
+  abilityChoices?: AbilityChoice[];
+  onBuyItem?: (item: string) => Promise<void>;
+  onLearnAbility?: (characterId: number, actionId: string) => Promise<void>;
 }) {
   const needsTending = characters.some((character) =>
     character.current_hp <= 0 || readStringList(character.conditions_json).includes("wounded"));
@@ -437,6 +449,34 @@ function PartyPanel({ characters, onUseItem, itemsBlocked = false }: {
         <Shield size={16} aria-hidden="true" />
         <span>Party</span>
       </div>
+      <p className="hint" aria-label="Party gold">Gold: {gold}</p>
+      {shop && (
+        <details className="shop" open={shop.open}>
+          <summary>Merchant {shop.open ? "" : "(none nearby)"}</summary>
+          {shop.open ? shop.stock.map((entry) => (
+            <button type="button" key={entry.item} className="secondary small-action"
+              disabled={itemsBlocked || gold < entry.price}
+              onClick={() => void onBuyItem?.(entry.item)}>
+              Buy {entry.item} · {entry.price} gold
+            </button>
+          )) : <p className="hint">Find a market, shop or trader to buy supplies.</p>}
+        </details>
+      )}
+      {abilityChoices.map((choice) => {
+        const hero = characters.find((character) => character.id === choice.character_id);
+        return (
+          <div className="ability-choice" key={choice.character_id}>
+            <p className="hint">{hero?.name ?? "A hero"} can learn {choice.picks === 1 ? "an ability" : `${choice.picks} abilities`}:</p>
+            {choice.options.map((option) => (
+              <button type="button" key={option.id} className="secondary small-action"
+                disabled={itemsBlocked}
+                onClick={() => void onLearnAbility?.(choice.character_id, option.id)}>
+                {option.label}{option.spell_level ? ` (level ${option.spell_level} spell)` : ""}
+              </button>
+            ))}
+          </div>
+        );
+      })}
       <div className="party">
         {characters.length === 0 && <p className="hint">No heroes joined this campaign.</p>}
         {characters.map((character) => (
@@ -467,6 +507,13 @@ function PartyPanel({ characters, onUseItem, itemsBlocked = false }: {
                   disabled={itemsBlocked || character.current_hp >= character.max_hp}
                   onClick={() => void onUseItem?.(character.id, "healing potion")}>
                   Drink healing potion
+                </button>
+              )}
+              {readStringList(character.inventory_json).includes("greater healing potion") && (
+                <button type="button" className="secondary small-action"
+                  disabled={itemsBlocked || character.current_hp >= character.max_hp}
+                  onClick={() => void onUseItem?.(character.id, "greater healing potion")}>
+                  Drink greater healing potion
                 </button>
               )}
               {readStringList(character.inventory_json).includes("healer's kit") && (
@@ -930,6 +977,8 @@ export function formatResources(value: string): string {
       } else if (key === "class_uses" && isRecord(item)) {
         const uses = Object.entries(item).map(([action, count]) => `${action.replaceAll("_", " ")} ×${String(count)}`);
         if (uses.length) parts.push(`Class uses: ${uses.join(", ")}`);
+      } else if (key === "learned" && Array.isArray(item)) {
+        if (item.length) parts.push(`Chosen abilities: ${item.map((entry) => String(entry).replaceAll("_", " ")).join(", ")}`);
       } else if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
         parts.push(`${titleCase(key)}: ${String(item)}`);
       }

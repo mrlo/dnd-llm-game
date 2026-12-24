@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
+from dndllm26.game.inventory import apply_narrator_grants
 from dndllm26.game.lifecycle import playable_campaign
 from dndllm26.core.errors import ConflictError, NotFoundError, OperationInProgressError
 from dndllm26.db.models import (
@@ -400,6 +401,10 @@ def persist_narrative(
     state.npcs_json = json.dumps(list(world_update.npcs), ensure_ascii=False)
     state.updated_at = now_utc()
     session.add(state)
+    if world_update.items_gained or world_update.gold_gained:
+        apply_narrator_grants(
+            session, request.campaign_id, world_update.items_gained, world_update.gold_gained
+        )
 
     request.dm_turn_id = dm_turn.id
     request.status = "complete"
